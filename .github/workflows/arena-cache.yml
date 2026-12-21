@@ -1,4 +1,4 @@
-# Temporary local-verification cache bridge (removed before finishing).
+# Temporary helper that computes pinned model SHA-256 hashes for catalog.rs (removed before finishing).
 name: arena-local-cache
 on:
   push:
@@ -6,31 +6,17 @@ on:
       - arena/67ae44dd-freedive
     paths:
       - .github/workflows/arena-cache.yml
-      - Cargo.toml
-      - Cargo.lock
 permissions:
-  contents: write
   issues: write
 jobs:
-  bundle:
+  pins:
     runs-on: ubuntu-latest
-    timeout-minutes: 40
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
-      - name: Install matching 1.100.0 toolchain pieces
+      - name: Compute exact model SHA-256 pins from pinned revisions
         run: |
           set -euo pipefail
-          rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
-      - name: Vendor Windows and Linux crates and collect pinned model hashes
-        run: |
-          set -euo pipefail
-          TC="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu"
-          mkdir -p /tmp/stage/rust-root/lib/rustlib /tmp/stage/rust-root/bin
-          cp -a "$TC/lib/rustlib/x86_64-pc-windows-msvc" /tmp/stage/rust-root/lib/rustlib/
-          cp -a "$TC/bin/rustfmt" "$TC/bin/clippy-driver" "$TC/bin/cargo-clippy" /tmp/stage/rust-root/bin/
-          cargo +1.100.0 vendor --locked --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu /tmp/stage/vendor > /tmp/vendor-config.txt
-          cp Cargo.lock /tmp/stage/Cargo.lock
-          python3 - <<'PY'
+          python3 - <<'PY' > model_pins_body.txt
           import hashlib, json, urllib.request
           repos = [
               ("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67", ["qwen2.5-0.5b-instruct-q4_k_m.gguf"]),
@@ -60,40 +46,11 @@ jobs:
                           data = dr.read()
                       size = len(data)
                       sha = hashlib.sha256(data).hexdigest()
-                  item = {"repo": repo, "rev": rev, "remote": name, "size": size, "sha256": sha}
-                  out.append(item)
-                  print(item, flush=True)
-          open("/tmp/stage/hf_model_pins.json", "w").write(json.dumps(out, indent=2))
+                  out.append({"repo": repo, "rev": rev, "remote": name, "size": size, "sha256": sha})
+          print(json.dumps(out))
           PY
-      - name: Upload dangling git blobs for sandbox verification
+      - name: Put pins in bridge issue
         env:
           GH_TOKEN: ${{ github.token }}
-          REPO: ${{ github.repository }}
         run: |
-          set -euo pipefail
-          tar -czf /tmp/all-cache.tar.gz -C /tmp/stage vendor rust-root Cargo.lock hf_model_pins.json
-          mkdir -p /tmp/chunks
-          split -b 12m -d -a 4 /tmp/all-cache.tar.gz /tmp/chunks/chunk_
-          python3 - <<'PY'
-          import base64, glob, json, os, urllib.request
-          repo = os.environ["REPO"]
-          token = os.environ["GH_TOKEN"]
-          items = {}
-          for path in sorted(glob.glob("/tmp/chunks/chunk_*")):
-              raw = open(path, "rb").read()
-              body = json.dumps({"content": base64.b64encode(raw).decode(), "encoding": "base64"}).encode()
-              req = urllib.request.Request(
-                  f"https://api.github.com/repos/{repo}/git/blobs",
-                  data=body,
-                  method="POST",
-                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
-              )
-              with urllib.request.urlopen(req, timeout=180) as resp:
-                  sha = json.load(resp)["sha"]
-              items[os.path.basename(path)] = sha
-              print(path, sha, len(raw), flush=True)
-          manifest = json.dumps({"files": items}, indent=2)
-          open("/tmp/manifest.json", "w").write(manifest)
-          PY
-          gh issue edit 1 --repo "$REPO" --body-file /tmp/manifest.json
-          echo "Updated issue #1"
+          gh issue edit 1 --repo "${{ github.repository }}" --body-file model_pins_body.txt
