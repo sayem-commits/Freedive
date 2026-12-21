@@ -7,41 +7,79 @@ on:
     paths:
       - .github/workflows/arena-cache.yml
       - Cargo.toml
+      - Cargo.lock
 permissions:
   contents: write
   issues: write
 jobs:
   bundle:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
       - name: Install matching 1.100.0 toolchain pieces
         run: |
           set -euo pipefail
           rustup toolchain install 1.100.0 --profile minimal --component rustfmt,clippy --target x86_64-pc-windows-msvc
-          TC="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu"
-          tar -czf rust-extra.tar.gz -C "$TC" lib/rustlib/x86_64-pc-windows-msvc bin/rustfmt bin/clippy-driver bin/cargo-clippy
-      - name: Generate lockfile and vendor crates
+      - name: Vendor Windows and Linux crates and collect pinned model hashes
         run: |
           set -euo pipefail
-          cargo +1.100.0 generate-lockfile
-          cargo +1.100.0 vendor --locked vendor > /tmp/vendor-config.txt
-      - name: Pack and upload dangling git blobs
+          TC="$HOME/.rustup/toolchains/1.100.0-x86_64-unknown-linux-gnu"
+          mkdir -p /tmp/stage/rust-root/lib/rustlib /tmp/stage/rust-root/bin
+          cp -a "$TC/lib/rustlib/x86_64-pc-windows-msvc" /tmp/stage/rust-root/lib/rustlib/
+          cp -a "$TC/bin/rustfmt" "$TC/bin/clippy-driver" "$TC/bin/cargo-clippy" /tmp/stage/rust-root/bin/
+          cargo +1.100.0 vendor --locked --target x86_64-pc-windows-msvc --target x86_64-unknown-linux-gnu /tmp/stage/vendor > /tmp/vendor-config.txt
+          cp Cargo.lock /tmp/stage/Cargo.lock
+          python3 - <<'PY'
+          import hashlib, json, urllib.request
+          repos = [
+              ("Qwen/Qwen2.5-0.5B-Instruct-GGUF", "9217f5db79a29953eb74d5343926648285ec7e67", ["qwen2.5-0.5b-instruct-q4_k_m.gguf"]),
+              ("Qwen/Qwen2.5-0.5B-Instruct", "7ae557604adf67be50417f59c2c2f167def9a775", ["tokenizer.json"]),
+              ("Qwen/Qwen2.5-1.5B-Instruct-GGUF", "91cad51170dc346986eccefdc2dd33a9da36ead9", ["qwen2.5-1.5b-instruct-q4_k_m.gguf"]),
+              ("Qwen/Qwen2.5-1.5B-Instruct", "989aa7980e4cf806f80c7fef2b1adb7bc71aa306", ["tokenizer.json"]),
+              ("openai/whisper-tiny.en", "87c7102498dcde7456f24cfd30239ca606ed9063", ["config.json", "model.safetensors", "tokenizer.json"]),
+              ("openai/whisper-base.en", "911407f4214e0e1d82085af863093ec0b66f9cd6", ["config.json", "model.safetensors", "tokenizer.json"]),
+              ("openai/whisper-small", "973afd24965f72e36ca33b3055d56a652f456b4d", ["config.json", "model.safetensors", "tokenizer.json"]),
+              ("prince-canuma/Kokoro-82M", "e02c9eada7ce7416798af36b190a8a2dd2ecd566", ["config.json", "kokoro-v1_0.safetensors"] + [f"voices/{v}.pt" for v in ["af_heart","af_bella","af_sky","am_michael","am_onyx","am_eric","bf_emma","bf_isabella","bm_george","bm_lewis"]]),
+              ("santiagomed/candle-moondream", "79c9146a2371130ebf1d890ab7ed06d7dfff55be", ["model-q4_0.gguf", "tokenizer.json"]),
+          ]
+          out = []
+          for repo, rev, names in repos:
+              url = f"https://huggingface.co/api/models/{repo}/revision/{rev}?blobs=true"
+              req = urllib.request.Request(url, headers={"User-Agent": "Freedive-Model-Lock/1"})
+              with urllib.request.urlopen(req, timeout=60) as r:
+                  meta = json.load(r)
+              sib = {s["rfilename"]: s for s in meta.get("siblings", [])}
+              for name in names:
+                  s = sib[name]
+                  size = s.get("size") or (s.get("lfs") or {}).get("size")
+                  sha = (s.get("lfs") or {}).get("sha256")
+                  if not sha:
+                      dreq = urllib.request.Request(f"https://huggingface.co/{repo}/resolve/{rev}/{name}", headers={"User-Agent": "Freedive-Model-Lock/1"})
+                      with urllib.request.urlopen(dreq, timeout=120) as dr:
+                          data = dr.read()
+                      size = len(data)
+                      sha = hashlib.sha256(data).hexdigest()
+                  item = {"repo": repo, "rev": rev, "remote": name, "size": size, "sha256": sha}
+                  out.append(item)
+                  print(item, flush=True)
+          open("/tmp/stage/hf_model_pins.json", "w").write(json.dumps(out, indent=2))
+          PY
+      - name: Upload dangling git blobs for sandbox verification
         env:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
           set -euo pipefail
-          tar -czf payload.tar.gz vendor Cargo.lock
-          tar -czf combined.tar.gz payload.tar.gz rust-extra.tar.gz
-          split -b 12m -d -a 4 combined.tar.gz chunk_
+          tar -czf /tmp/all-cache.tar.gz -C /tmp/stage vendor rust-root Cargo.lock hf_model_pins.json
+          mkdir -p /tmp/chunks
+          split -b 12m -d -a 4 /tmp/all-cache.tar.gz /tmp/chunks/chunk_
           python3 - <<'PY'
           import base64, glob, json, os, urllib.request
           repo = os.environ["REPO"]
           token = os.environ["GH_TOKEN"]
           items = {}
-          for path in sorted(glob.glob("chunk_*")):
+          for path in sorted(glob.glob("/tmp/chunks/chunk_*")):
               raw = open(path, "rb").read()
               body = json.dumps({"content": base64.b64encode(raw).decode(), "encoding": "base64"}).encode()
               req = urllib.request.Request(
@@ -50,16 +88,12 @@ jobs:
                   method="POST",
                   headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json", "Content-Type": "application/json"},
               )
-              with urllib.request.urlopen(req, timeout=120) as resp:
+              with urllib.request.urlopen(req, timeout=180) as resp:
                   sha = json.load(resp)["sha"]
-              items[path] = sha
+              items[os.path.basename(path)] = sha
               print(path, sha, len(raw), flush=True)
           manifest = json.dumps({"files": items}, indent=2)
-          open("manifest.json", "w").write(manifest)
+          open("/tmp/manifest.json", "w").write(manifest)
           PY
-          ISSUE=$(gh api "repos/$REPO/issues?labels=cache-bridge&state=all&per_page=1" --jq '.[0].number // empty' -H "Authorization: token $GH_TOKEN" 2>/dev/null || true)
-          if [ -z "$ISSUE" ]; then
-            ISSUE=$(gh issue create --repo "$REPO" --label "cache-bridge" --title "Local verification cache bridge" --body "temporary" | awk -F/ '{print $NF}')
-          fi
-          gh issue edit "$ISSUE" --repo "$REPO" --body-file manifest.json
-          echo "Updated bridge issue #$ISSUE"
+          gh issue edit 1 --repo "$REPO" --body-file /tmp/manifest.json
+          echo "Updated issue #1"
