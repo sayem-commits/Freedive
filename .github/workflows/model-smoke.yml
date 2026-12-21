@@ -28,7 +28,6 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   CARGO_BUILD_JOBS: "2"
-  FREEDIVE_HOME: ${{ runner.temp }}\freedive-smoke-home
   LINDERA_DICTIONARIES_PATH: ${{ github.workspace }}\.lindera-dicts
   # Keep full opt-level=3 tensor kernels while skipping expensive whole-program LTO link passes for CI inference.
   CARGO_PROFILE_RELEASE_LTO: "off"
@@ -40,6 +39,8 @@ jobs:
     name: Download HF models & verify real offline inference (Windows)
     runs-on: windows-latest
     timeout-minutes: 120
+    env:
+      FREEDIVE_HOME: ${{ runner.temp }}\freedive-smoke-home
 
     steps:
       - name: Checkout repository
