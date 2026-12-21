@@ -188,12 +188,12 @@ All model files come from **Hugging Face at pinned commit revisions** (`https://
 
 - `fast` (~984 MB total, lighter CPU footprint): `brain-fast` (Qwen 0.5B) + `stt-tiny-en` (Whisper tiny.en) + `tts-kokoro` (voice + 10 voices). Also activates `brain=fast` and `speech_model=tiny-en` automatically.
 - `balanced` (default for plain `models download`): the packs matching your configured `brain` (`balanced` = Qwen 1.5B by default) and `speech_model` (`base-en` by default) plus Kokoro voice — ~1.7 GB with defaults.
-- `bangla` (or `multilingual`): downloads `stt-small-multi` (~969 MB) **and** sets `speech_model = multilingual` and `stt_language = bn`.
-- `multilingual`: downloads `stt-small-multi` and sets `speech_model = multilingual` (keeps your current `stt_language`).
+- `bangla`: downloads `stt-small-multi` (~969 MB) **and** sets `speech_model = multilingual` and `stt_language = bn`.
+- `multilingual` (or `stt-small-multi`): downloads just `stt-small-multi` and sets `speech_model = multilingual` (keeps your current `stt_language` — use `bangla` if you specifically want `stt_language = bn`).
 - `vision`: downloads `vision-moondream` and enables vision.
-- `all` / `everything`: downloads all seven bundles at once (~4.9 GB total).
+- `all` / `everything`: downloads all seven bundles at once (~4.9 GB total), keeps your current `brain` and `speech_model` choices, and enables `vision_enabled = true` (since Moondream is in the set).
 
-**Auto-activation rule:** after `models download` (and `models import ... --pack <name>`), Freedive switches the matching active setting (`brain`, `speech_model`, `stt_language`, `vision_enabled`) to the pack you asked for and saves `config.toml`, so you can start using it immediately.
+**Auto-activation rule:** after `models download <selector>` (and `models import ... --pack <selector>`), Freedive switches the matching active setting (`brain` for `fast`/`brain-fast`/`brain-balanced`, `speech_model` for STT packs and `fast`, `stt_language = bn` for `bangla`, and `vision_enabled = true` whenever the vision bundle is installed) and saves `config.toml` only if a setting actually changed. `balanced` leaves brain/STT presets as configured.
 
 ### CLI model management
 
@@ -238,7 +238,7 @@ freedive models import D:\my-models-collection
 Accepted folder layouts (both work):
 
 1. **Flat files for one pack** directly in `<folder>` — e.g. `config.json`, `model.safetensors` / `kokoro-v1_0.pth` / `model.gguf`, plus `voices/<id>.pt` inside a `voices/` subfolder (voice `.pt` files can be placed flat or in `voices/`).
-2. **Files nested under their bundle directory name** — e.g. `tts-kokoro/voices/af_heart.pt`, `tts-kokoro/kokoro-v1_0.pth`, `brain-fast/model.gguf`, `stt-small-multi/model.safetensors` — import looks both directly and inside `<models_root>/<dir_name>/`.
+2. **Files nested inside a subfolder matching the pack directory name** (pass `--pack` in this case) — e.g. `<folder>/tts-kokoro/voices/af_heart.pt` and `<folder>/tts-kokoro/kokoro-v1_0.pth` when importing from `<folder>` with `--pack voice` — with `--pack` given, import looks inside `<folder>`, `<folder>/<dir_name>/`, and `<folder>/<bundle_id>/` (and searches both `local_rel` paths such as `voices/af_heart.pt` and bare filenames). **Without `--pack`, auto-detect scans `<folder>` directly** (flat files and `voices/<id>.pt` via relative paths) to find which packs are present.
 
 Offline import rules that protect you from broken half-installs:
 
