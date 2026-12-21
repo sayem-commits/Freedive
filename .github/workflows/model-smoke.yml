@@ -39,10 +39,15 @@ jobs:
     name: Download HF models & verify real offline inference (Windows)
     runs-on: windows-latest
     timeout-minutes: 120
-    env:
-      FREEDIVE_HOME: ${{ runner.temp }}\freedive-smoke-home
 
     steps:
+      - name: Isolate FREEDIVE_HOME for smoke downloads
+        shell: pwsh
+        run: |
+          $homeDir = Join-Path $env:RUNNER_TEMP "freedive-smoke-home"
+          New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
+          "FREEDIVE_HOME=$homeDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
