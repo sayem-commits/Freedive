@@ -5,3 +5,4 @@
 *.lib
 Thumbs.db
 .freedive-local/
+.lindera-dicts/

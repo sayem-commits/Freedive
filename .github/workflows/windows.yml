@@ -1,0 +1,180 @@
+name: Windows 10 build & release
+
+on:
+  push:
+    branches:
+      - "**"
+    tags:
+      - "v*"
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: "Publish a public GitHub Release with Freedive-windows10-x64.zip"
+        type: boolean
+        default: true
+      release_tag:
+        description: "Release tag to create/update (defaults to v0.1.0)"
+        type: string
+        default: "v0.1.0"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: windows-build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  LINDERA_DICTIONARIES_PATH: ${{ github.workspace }}\.lindera-dicts
+
+jobs:
+  build-windows:
+    name: Test & build on Windows (x86_64 MSVC)
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Update stable Rust toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+          cargo --version
+
+      - name: Cache Rust cargo & target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "freedive-windows-msvc"
+
+      - name: Cache Lindera real IPADIC dictionary build cache
+        uses: actions/cache@v4
+        with:
+          path: .lindera-dicts
+          key: lindera-ipadic-2.3.4-real-${{ runner.os }}-v1
+          restore-keys: |
+            lindera-ipadic-2.3.4-real-${{ runner.os }}-
+
+      - name: Pre-seed verified real IPADIC tarball (never dummy docs.rs dictionary)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $verDir = Join-Path $env:LINDERA_DICTIONARIES_PATH "2.3.4"
+          New-Item -ItemType Directory -Force -Path $verDir | Out-Null
+          $tar = Join-Path $verDir "mecab-ipadic-2.7.0-20250920.tar.gz"
+          $builtDir = Join-Path $verDir "lindera-ipadic"
+
+          if (-not (Test-Path (Join-Path $builtDir "dict.da"))) {
+            if (-not (Test-Path $tar)) {
+              Write-Host "Downloading official UTF-8 IPADIC source archive from GitHub..."
+              Invoke-WebRequest -Uri "https://github.com/lindera-morphology/mecab-ipadic/archive/refs/tags/2.7.0-20250920.tar.gz" -OutFile $tar -UseBasicParsing -TimeoutSec 180
+            }
+            $md5 = (Get-FileHash -Path $tar -Algorithm MD5).Hash.ToLowerInvariant()
+            $sha = (Get-FileHash -Path $tar -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ($md5 -ne "a95c409f12f1023fce8ef91f991ef042") {
+              Write-Host "Cached tarball MD5 mismatch ($md5); trying lindera.dev..."
+              Remove-Item $tar -Force
+              Invoke-WebRequest -Uri "https://lindera.dev/mecab-ipadic-2.7.0-20250920.tar.gz" -OutFile $tar -UseBasicParsing -TimeoutSec 180
+              $md5 = (Get-FileHash -Path $tar -Algorithm MD5).Hash.ToLowerInvariant()
+              if ($md5 -ne "a95c409f12f1023fce8ef91f991ef042") {
+                throw "Invalid IPADIC source archive MD5: $md5"
+              }
+            }
+            Write-Host "Verified real IPADIC source tarball (MD5 $md5, SHA256 $sha)."
+          } else {
+            Write-Host "Real Lindera IPADIC dictionary already built in cache."
+          }
+
+      - name: Run unit tests on Windows (locked, offline-capable tests)
+        shell: pwsh
+        run: cargo test --locked -- --test-threads=2
+
+      - name: Build release binary (locked)
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Assert real IPADIC dictionary embedded and exe exists
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $dictDa = Join-Path $env:LINDERA_DICTIONARIES_PATH "2.3.4\lindera-ipadic\dict.da"
+          $mtx = Join-Path $env:LINDERA_DICTIONARIES_PATH "2.3.4\lindera-ipadic\matrix.mtx"
+          if (-not (Test-Path $dictDa)) { throw "lindera-ipadic dict.da not built" }
+          $daLen = (Get-Item $dictDa).Length
+          $mtxLen = (Get-Item $mtx).Length
+          Write-Host "Built real IPADIC dict.da=$daLen bytes, matrix.mtx=$mtxLen bytes"
+          if ($daLen -lt 5000000 -or $mtxLen -lt 1000000) {
+            throw "Refusing to package Freedive with an incomplete/dummy Japanese dictionary!"
+          }
+          if (-not (Test-Path "target\release\freedive.exe")) { throw "freedive.exe missing" }
+          & ".\target\release\freedive.exe" --version
+          if ($LASTEXITCODE -ne 0) { throw "freedive.exe --version failed" }
+
+      - name: Package Freedive-windows10-x64.zip
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path staging, dist | Out-Null
+          Copy-Item "target\release\freedive.exe" "staging\freedive.exe"
+          Copy-Item "README.md" "staging\README.md"
+          Copy-Item "LICENSE" "staging\LICENSE"
+          Copy-Item "packaging\QUICKSTART.txt" "staging\QUICKSTART.txt"
+
+          Compress-Archive -Path "staging\*" -DestinationPath "dist\Freedive-windows10-x64.zip" -Force
+          $hash = (Get-FileHash "dist\Freedive-windows10-x64.zip" -Algorithm SHA256).Hash.ToLowerInvariant()
+          $hash | Set-Content -Encoding ASCII "dist\SHA256.txt"
+          Write-Host "Created dist\Freedive-windows10-x64.zip SHA256=$hash"
+          Get-ChildItem "dist" | Format-Table Name, Length
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: Freedive-windows10-x64
+          path: dist/Freedive-windows10-x64.zip
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Publish public GitHub Release with Freedive-windows10-x64.zip
+        if: ${{ github.ref_type == 'tag' || (github.event_name == 'workflow_dispatch' && inputs.create_release) }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $PSNativeCommandUseErrorActionPreference = $false
+          $tag = "v0.1.0"
+          if ("${{ github.ref_type }}" -eq "tag") {
+            $tag = "${{ github.ref_name }}"
+          } elseif ("${{ github.event.inputs.release_tag }}" -ne "") {
+            $tag = "${{ github.event.inputs.release_tag }}"
+          }
+
+          $hash = (Get-Content "dist\SHA256.txt" -Raw).Trim()
+          $notes = (Get-Content -Raw -Encoding UTF8 ".github\release-notes.md").Replace("__SHA256_PLACEHOLDER__", $hash)
+
+          $tmpNotes = Join-Path $env:RUNNER_TEMP "release-notes-$tag.md"
+          Set-Content -Encoding UTF8 -Path $tmpNotes -Value $notes
+
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -ne 0) {
+            Write-Host "Creating public release $tag at commit $env:GITHUB_SHA"
+            gh release create $tag --target "$env:GITHUB_SHA" --title "Freedive $tag — Local Windows 10 AI Agent (Rust)" --notes-file $tmpNotes --latest
+            if ($LASTEXITCODE -ne 0) { throw "Failed to create GitHub release $tag" }
+          } else {
+            Write-Host "Updating existing release $tag notes"
+            gh release edit $tag --notes-file $tmpNotes
+          }
+
+          gh release upload $tag "dist\Freedive-windows10-x64.zip" --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Failed to upload Freedive-windows10-x64.zip to release $tag" }
+
+          gh release view $tag

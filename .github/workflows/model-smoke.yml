@@ -1,0 +1,122 @@
+name: Local model inference smoke test
+
+on:
+  push:
+    branches:
+      - "arena/**"
+  workflow_dispatch:
+    inputs:
+      brain:
+        description: "Qwen brain preset to test"
+        type: choice
+        options:
+          - fast
+          - balanced
+        default: fast
+      include_vision:
+        description: "Also download and test Moondream local vision"
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: model-smoke-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_BUILD_JOBS: "2"
+  FREEDIVE_HOME: ${{ runner.temp }}\freedive-smoke-home
+  LINDERA_DICTIONARIES_PATH: ${{ github.workspace }}\.lindera-dicts
+  # Keep full opt-level=3 tensor kernels while skipping expensive whole-program LTO link passes for CI inference.
+  CARGO_PROFILE_RELEASE_LTO: "off"
+  CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+  CARGO_INCREMENTAL: "0"
+
+jobs:
+  model-smoke:
+    name: Download HF models & verify real offline inference (Windows)
+    runs-on: windows-latest
+    timeout-minutes: 120
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Ensure Rust stable toolchain
+        shell: pwsh
+        run: |
+          rustup update stable --no-self-update
+          rustup default stable
+          rustc --version
+
+      - name: Cache Rust cargo & target artifacts
+        uses: Swatinem/rust-cache@v2
+        with:
+          shared-key: "freedive-windows-model-smoke"
+
+      - name: Cache Lindera real IPADIC dictionary
+        uses: actions/cache@v4
+        with:
+          path: .lindera-dicts
+          key: lindera-ipadic-2.3.4-real-${{ runner.os }}-v1
+          restore-keys: |
+            lindera-ipadic-2.3.4-real-${{ runner.os }}-
+
+      - name: Pre-seed verified real IPADIC tarball
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $verDir = Join-Path $env:LINDERA_DICTIONARIES_PATH "2.3.4"
+          New-Item -ItemType Directory -Force -Path $verDir | Out-Null
+          $tar = Join-Path $verDir "mecab-ipadic-2.7.0-20250920.tar.gz"
+          $builtDir = Join-Path $verDir "lindera-ipadic"
+          if (-not (Test-Path (Join-Path $builtDir "dict.da"))) {
+            if (-not (Test-Path $tar)) {
+              Invoke-WebRequest -Uri "https://github.com/lindera-morphology/mecab-ipadic/archive/refs/tags/2.7.0-20250920.tar.gz" -OutFile $tar -UseBasicParsing -TimeoutSec 180
+            }
+            $md5 = (Get-FileHash -Path $tar -Algorithm MD5).Hash.ToLowerInvariant()
+            if ($md5 -ne "a95c409f12f1023fce8ef91f991ef042") {
+              throw "Invalid IPADIC source MD5: $md5"
+            }
+            Write-Host "Verified real IPADIC source tarball (MD5 $md5)."
+          }
+
+      - name: Build release Freedive binary (locked)
+        shell: pwsh
+        run: cargo build --release --locked
+
+      - name: Run real neural inference smoke test (Hugging Face download -> offline inference)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $work = Join-Path $env:RUNNER_TEMP "freedive-model-smoke"
+          New-Item -ItemType Directory -Force -Path $work | Out-Null
+          $brain = "${{ github.event.inputs.brain || 'fast' }}"
+          $args = @("model-smoke", "--brain", $brain, "--work-dir", $work, "--include-vision")
+          Write-Host "Running: .\target\release\freedive.exe $($args -join ' ')"
+          & .\target\release\freedive.exe @args
+          if ($LASTEXITCODE -ne 0) { throw "Model smoke test failed with exit code $LASTEXITCODE" }
+
+      - name: Write GitHub Step Summary
+        if: always()
+        shell: pwsh
+        run: |
+          $work = Join-Path $env:RUNNER_TEMP "freedive-model-smoke"
+          $md = Join-Path $work "SMOKE_SUMMARY.md"
+          if (Test-Path $md) {
+            Get-Content -Raw -Encoding UTF8 $md | Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY
+          } else {
+            Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY "## Model smoke test did not produce SMOKE_SUMMARY.md (step failed early)."
+          }
+
+      - name: Upload smoke test audio and summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedive-model-smoke-artifacts
+          path: ${{ runner.temp }}\freedive-model-smoke\*
+          if-no-files-found: warn
+          retention-days: 30
