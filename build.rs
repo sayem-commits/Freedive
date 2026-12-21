@@ -1,9 +1,11 @@
-#[cfg(windows)]
 fn main() {
-    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+    println!("cargo:rerun-if-changed=build.rs");
+    if !cfg!(windows) || std::env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
+        // Cross-checking from a non-Windows host: compile-check make_icon_ico here too so
+        // non-MSVC checks catch errors, and skip invoking the Windows Resource Compiler (rc.exe).
+        let _ = make_icon_ico();
         return;
     }
-    println!("cargo:rerun-if-changed=build.rs");
     let out_dir = std::env::var("OUT_DIR").expect("OUT_DIR is set by Cargo");
     let icon_path = std::path::Path::new(&out_dir).join("freedive.ico");
     std::fs::write(&icon_path, make_icon_ico()).expect("write generated Freedive icon");
@@ -39,15 +41,8 @@ fn main() {
         .expect("compile Windows icon and application manifest");
 }
 
-#[cfg(not(windows))]
-fn main() {
-    // Nothing embedded on non-Windows hosts; reference crate so cargo's unused-crate check stays clean.
-    let _ = winresource::WindowsResource::new();
-}
-
 /// Generate a valid multi-resolution 32-bit RGBA `.ico` purely in Rust.
 /// The logo is a deep ocean-blue circle with a bright turquoise dive wave.
-#[cfg(windows)]
 fn make_icon_ico() -> Vec<u8> {
     let sizes = [16u32, 32, 64, 128, 256];
     let mut images = Vec::new();
@@ -73,7 +68,7 @@ fn make_icon_ico() -> Vec<u8> {
                     let nx = dx / r;
                     let wave_y = (s as f32 * 0.08) + ((nx * 2.4).sin() * s as f32 * 0.14) - nx * s as f32 * 0.16;
                     let dist_wave = (y as f32 - (c + wave_y)).abs();
-                    if dist_wave < s as f32 * 0.085 && dy > -s as f32 * 0.22 {
+                    if dist_wave < s as f32 * 0.085 && dy > -(s as f32) * 0.22 {
                         col = [205, 210, 45, 255]; // #2dd2cd BGRA
                     }
                     // Bright highlight bubble above the wave.
