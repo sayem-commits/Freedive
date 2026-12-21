@@ -101,7 +101,11 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP "freedive-model-smoke"
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           $brain = "${{ github.event.inputs.brain || 'fast' }}"
-          $args = @("model-smoke", "--brain", $brain, "--work-dir", $work, "--include-vision")
+          $args = @("model-smoke", "--brain", $brain, "--work-dir", $work)
+          # Push runs always exercise optional Moondream vision too; manual dispatch honors include_vision.
+          if ('${{ github.event_name }}' -ne 'workflow_dispatch' -or '${{ github.event.inputs.include_vision }}' -ne 'false') {
+            $args += "--include-vision"
+          }
           Write-Host "Running: .\target\release\freedive.exe $($args -join ' ')"
           & .\target\release\freedive.exe @args
           if ($LASTEXITCODE -ne 0) { throw "Model smoke test failed with exit code $LASTEXITCODE" }

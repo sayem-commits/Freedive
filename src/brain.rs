@@ -666,7 +666,6 @@ pub mod qwen {
                 bail!("Prompt tokenized to zero tokens");
             }
 
-            use candle_core::IndexOp;
             let temp = *self.temperature.read().unwrap_or_else(|e| e.into_inner());
             let sampling = if temp <= 0.05 {
                 Sampling::ArgMax
@@ -678,9 +677,10 @@ pub mod qwen {
             let mut generated = Vec::new();
             let prompt_len = prompt_tokens.len();
             let input = Tensor::new(prompt_tokens.as_slice(), &session.device)?.unsqueeze(0)?;
+            // `quantized_qwen2::ModelWeights::forward` already narrows to the last position internally,
+            // returning shape [batch=1, vocab]. squeeze(0) -> 1D [vocab] logits for LogitsProcessor.
             let logits = session.model.forward(&input, 0)?;
-            // `ModelWeights::forward` returns [batch=1, seq_len, vocab] — sample from LAST position only.
-            let last_logits = logits.i((0, prompt_len - 1))?.to_dtype(candle_core::DType::F32)?;
+            let last_logits = logits.squeeze(0)?.to_dtype(candle_core::DType::F32)?;
             let mut next_token = logits_processor
                 .sample(&last_logits)
                 .map_err(|e| anyhow::anyhow!("Sampling failed: {e}"))?;
@@ -697,8 +697,7 @@ pub mod qwen {
                 let pos = prompt_len + index;
                 let input = Tensor::new(&[next_token], &session.device)?.unsqueeze(0)?;
                 let logits = session.model.forward(&input, pos)?;
-                let seq = logits.dim(1)?;
-                let last_logits = logits.i((0, seq - 1))?.to_dtype(candle_core::DType::F32)?;
+                let last_logits = logits.squeeze(0)?.to_dtype(candle_core::DType::F32)?;
                 next_token = logits_processor
                     .sample(&last_logits)
                     .map_err(|e| anyhow::anyhow!("Sampling failed: {e}"))?;
