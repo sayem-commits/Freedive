@@ -1,0 +1,96 @@
+[package]
+name = "freedive"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+authors = ["Freedive contributors"]
+description = "Standalone, local-first voice and command computer-control agent for Windows 10, written in Rust"
+license = "MIT"
+readme = "README.md"
+repository = "https://github.com/sayem-commits/Freedive"
+build = "build.rs"
+default-run = "freedive"
+
+[lib]
+name = "freedive"
+path = "src/lib.rs"
+
+[[bin]]
+name = "freedive"
+path = "src/main.rs"
+
+[features]
+default = ["local-ai"]
+local-brain = [
+    "dep:candle-core",
+    "dep:candle-nn",
+    "dep:candle-transformers",
+    "dep:tokenizers",
+]
+local-ai = [
+    "local-brain",
+    "dep:any-tts",
+]
+
+[dependencies]
+anyhow = "1"
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+sha2 = "0.10"
+crossbeam-channel = "0.5"
+clap = { version = "4.5", features = ["derive"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+tokenizers = { version = "0.22", default-features = false, features = ["fancy-regex"], optional = true }
+candle-core = { version = "0.10.2", default-features = false, optional = true }
+candle-nn = { version = "0.10.2", default-features = false, optional = true }
+candle-transformers = { version = "0.10.2", default-features = false, optional = true }
+any-tts = { version = "=0.2.0", default-features = false, features = ["kokoro"], optional = true }
+
+[target.'cfg(windows)'.dependencies]
+cpal = { version = "0.15.3", default-features = false }
+windows = { version = "0.58", default-features = false, features = [
+    "Foundation",
+    "Foundation_Collections",
+    "Graphics_Imaging",
+    "Media_Ocr",
+    "Storage_Streams",
+    "Win32_Foundation",
+    "Win32_Graphics_Dwm",
+    "Win32_Graphics_Gdi",
+    "Win32_Media_Audio",
+    "Win32_Security",
+    "Win32_System_Com",
+    "Win32_System_Console",
+    "Win32_System_DataExchange",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Memory",
+    "Win32_System_Ole",
+    "Win32_System_Power",
+    "Win32_System_ProcessStatus",
+    "Win32_System_Registry",
+    "Win32_System_SystemInformation",
+    "Win32_System_Threading",
+    "Win32_UI_Accessibility",
+    "Win32_UI_Controls",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+tempfile = "3"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 8
+strip = "symbols"
+panic = "abort"

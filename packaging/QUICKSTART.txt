@@ -1,0 +1,54 @@
+Freedive 0.1.0 - Quick Start (Windows 10 / 11 x64)
+====================================================
+
+1. Double-click freedive.exe to open the native Freedive window (no admin needed).
+   Desktop commands work immediately WITHOUT downloading any AI models:
+   - Type in the box: open notepad and type hello from Freedive
+   - Type: press ctrl+s
+   - Type: screenshot
+   - Type: open calculator
+   - Click on-screen buttons/text with: click Save, or use `read screen` to read text.
+
+   Run in Command Prompt instead if you prefer:
+     freedive.exe do "open notepad and type hello from Freedive"
+     freedive.exe key ctrl+s
+     freedive.exe screenshot --out shot.png
+
+2. Optional local AI packs (Qwen brain, Whisper ears, Kokoro voice, Moondream vision):
+   - In the window, click [Models] to download the Fast pack (~984 MB) or Balanced pack
+     (~1.7 GB) from Hugging Face with SHA-256 verification and real IPADIC already built in.
+   - In Command Prompt:
+       freedive.exe models list
+       freedive.exe models download fast       (Qwen 0.5B + Whisper tiny.en + Kokoro; activates them)
+       freedive.exe models download balanced   (configured brain + speech + Kokoro)
+       freedive.exe models download bangla     (Whisper small multilingual + sets speech_model=multilingual, stt_language=bn)
+       freedive.exe models download vision     (~1.5 GB optional Moondream -> "describe screen" uses local VLM)
+     Downloading specific packs also switches the matching config setting to them automatically.
+
+3. Bangla vs English:
+   - Speech INPUT (ears): Bangla is supported on the multilingual Whisper small model (`models download bangla`
+     or HUD [More AI packs] -> [No]). Press Ctrl+Shift+Space (default voice hotkey) and speak Bangla.
+   - Speech OUTPUT (Kokoro voice): English and other Kokoro-supported languages only — NO Bangla voice output.
+     Kokoro voices are English (US/UK) by default; Kokoro language codes include
+     en, en-gb, ja, zh, ko, fr, de, it, pt, es, hi (Bangla `bn` is NOT a Kokoro TTS language).
+
+4. Offline install on a PC without internet:
+     freedive.exe models import D:\path\to\kokoro --pack voice
+     freedive.exe models import D:\path\to\whisper-small --pack multilingual
+     freedive.exe models verify tts-kokoro
+
+5. Global voice hotkey: Ctrl+Shift+Space (change it with `freedive.exe config set hotkey_combo ctrl+alt+v`).
+
+6. Stop ONLY the current task (NEVER quits Freedive, NEVER closes your apps):
+   - Click the Stop button in the Freedive window, OR
+   - Press Esc twice quickly (less than 1 second apart — Esc itself still passes through to your apps), OR
+   - Type or say: stop
+   Moving your physical mouse or pressing physical keys also pauses Freedive immediately.
+
+7. Risky actions (permanent Shift+Delete, purchases, sending messages, etc.) ask for confirmation first.
+
+8. Portable mode: create an empty file named freedive-portable.txt in the same folder as freedive.exe
+   to store models, config and logs inside .\FreediveData\ next to freedive.exe.
+
+Everything runs locally on your CPU inside freedive.exe (Rust + Candle + any-tts).
+No Python. No Ollama. No browser UI. No cloud AI APIs.

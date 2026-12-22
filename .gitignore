@@ -1,0 +1,8 @@
+/target/
+/vendor/
+*.pdb
+*.exp
+*.lib
+Thumbs.db
+.freedive-local/
+.lindera-dicts/
