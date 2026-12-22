@@ -145,14 +145,14 @@ enum Commands {
         #[arg(long, default_value_t = 1.05)]
         speed: f32,
     },
-    /// Transcribe a WAV file locally with Whisper (supports Bangla on multilingual model).
+    /// Transcribe a WAV file locally with Whisper (Bangla and English on the default multilingual model).
     Transcribe {
         /// Path to a `.wav` file.
         file: PathBuf,
-        /// Language hint: `en` for English packs, `bn` for Bangla on the multilingual model (or `auto`).
+        /// Language: `bn` (Bangla), `en` (English only), or `auto` (detect only between Bangla and English).
         #[arg(long)]
         language: Option<String>,
-        /// Model preset: tiny-en, base-en, or multilingual/bangla.
+        /// Model preset: multilingual (Bangla + English, default), tiny-en (English-only ~44 MB), or legacy base-en.
         #[arg(long)]
         model: Option<String>,
     },
@@ -187,6 +187,9 @@ enum Commands {
         /// Also download and run the optional Moondream vision model on a test image.
         #[arg(long)]
         include_vision: bool,
+        /// STT preset to verify: `bilingual` (Whisper small Q8 ~261 MB, tests English + real Bangla) or `tiny-en-only` (~44 MB English-only).
+        #[arg(long, default_value = "bilingual")]
+        stt_mode: String,
     },
 }
 
@@ -194,22 +197,22 @@ enum Commands {
 enum ModelsSub {
     /// List available model packs, sizes, and installation status.
     List,
-    /// Download model pack(s) from Hugging Face (`fast`, `balanced`, `voice`, `ears`, `multilingual`/`bangla`, `vision`, `all`).
+    /// Download models from Hugging Face once (`default` Bangla+English ~1.09 GB, `english` ~875 MB, `ears`, `voice`, `vision`).
     Download {
-        #[arg(default_value = "balanced")]
+        #[arg(default_value = "default")]
         selector: String,
     },
     /// Import model files from a local folder without internet access.
     Import {
         /// Folder containing the model files (flat or inside subfolders like `voices/`).
         folder: PathBuf,
-        /// Pack selector (e.g. `voice`, `brain-fast`, `brain-balanced`, `multilingual`, `bangla`, `vision`, or a specific dir name like `tts-kokoro`).
+        /// Pack selector (e.g. `default`, `voice`, `brain-fast`, `brain-balanced`, `multilingual`/`bangla`, `tiny-en`, `vision`, or a bundle dir name).
         #[arg(long)]
         pack: Option<String>,
     },
     /// Verify SHA-256 hashes of installed files against pinned Hugging Face hashes (can take ~10s per GB).
     Verify {
-        #[arg(default_value = "all")]
+        #[arg(default_value = "default")]
         selector: String,
     },
 }
@@ -394,8 +397,8 @@ fn run_cli(cli: Cli) -> Result<()> {
             println!("Current remembered notes:\n{saved}");
             Ok(())
         }
-        Some(Commands::ModelSmoke { brain, offline_only, work_dir, include_vision }) => {
-            cmd_model_smoke(&paths, &brain, offline_only, work_dir, include_vision)
+        Some(Commands::ModelSmoke { brain, offline_only, work_dir, include_vision, stt_mode }) => {
+            cmd_model_smoke(&paths, &brain, offline_only, work_dir, include_vision, &stt_mode)
         }
     }
 }
@@ -666,8 +669,9 @@ fn cmd_transcribe(paths: &Paths, file: &Path, language: Option<&str>, model: Opt
             );
         }
         let lang = match language {
-            Some(l) if l.eq_ignore_ascii_case("auto") => "auto".to_string(),
-            Some(l) => l.to_string(),
+            Some(l) => freedive::config::normalize_stt_language(l)
+                .ok_or_else(|| anyhow::anyhow!("Unsupported language '{}'. Freedive supports only Bangla (bn), English (en), or 'auto' (auto-detect between Bangla and English).", l.trim()))?
+                .to_string(),
             None => {
                 if preset.multilingual() {
                     let cfg = Config::load_from_paths(paths);
@@ -677,6 +681,13 @@ fn cmd_transcribe(paths: &Paths, file: &Path, language: Option<&str>, model: Opt
                 }
             }
         };
+        if !preset.multilingual() && lang != "en" {
+            bail!(
+                "Model '{}' is English-only (tiny.en) and cannot transcribe Bangla. Pass --model multilingual or download the Bangla+English ears (~261 MB):
+  freedive models download multilingual",
+                preset.label()
+            );
+        }
         println!("Loading {} on CPU...", preset.label());
         let mut stt = freedive::speech::engines::WhisperStt::new(&paths.models_dir, preset);
         use freedive::speech::SpeechToText;
@@ -721,13 +732,11 @@ fn cmd_doctor(paths: &Paths) -> Result<()> {
     println!("  Hotkey          : {}", cfg.hotkey_combo);
     println!("  Confirm risky   : {}", cfg.confirm_risky_actions);
 
-    println!("\nModels status (all models are Apache-2.0 / MIT open weights from Hugging Face):");
+    println!("\nModels status (pinned open weights from Hugging Face — language scope: Bangla & English):");
     let bundles = [
         brain_bundle(BrainPreset::Fast),
-        brain_bundle(BrainPreset::Balanced),
-        stt_bundle(SttPreset::TinyEn),
-        stt_bundle(SttPreset::BaseEn),
         stt_bundle(SttPreset::SmallMulti),
+        stt_bundle(SttPreset::TinyEn),
         voice_bundle(),
         vision_bundle(),
     ];
@@ -761,10 +770,10 @@ fn cmd_doctor(paths: &Paths) -> Result<()> {
     println!("  freedive do \"open notepad and type hello from freedive\"");
     println!("  freedive do \"press ctrl+s\"");
     println!("  freedive screenshot --out shot.png");
-    println!("\nDownload AI models (Kokoro voice + Whisper + Qwen brain) from Hugging Face:");
-    println!("  freedive models download fast       # lighter 0.5B brain + tiny.en (~1 GB total)");
-    println!("  freedive models download balanced   # recommended 1.5B brain + base.en (~1.6 GB total)");
-    println!("  freedive models download bangla     # multilingual Whisper small (~1 GB, supports Bangla & 99 languages)");
+    println!("\nDownload AI models (Kokoro voice + Whisper + Qwen brain) once from Hugging Face:");
+    println!("  freedive models download              # ONE-TIME Bangla+English pack (~1.09 GB): 0.5B brain + Whisper small Q8 (bn/en) + Kokoro voice");
+    println!("  freedive models download english      # English-only pack (~875 MB): 0.5B brain + tiny.en Q8 ears (44 MB) + voice");
+    println!("  # Same bilingual model handles Bangla ('bn'), English ('en'), or 'auto': freedive config set stt_language en");
     println!("Or offline: download a folder of model files anywhere, then run `freedive models import <folder> --pack <pack>`.");
     Ok(())
 }
@@ -779,17 +788,8 @@ fn bundles_for_selector(paths: &Paths, selector: &str) -> Result<Vec<ModelBundle
         "stt-tiny-en" => return Ok(vec![stt_bundle(SttPreset::TinyEn)]),
         "stt-base-en" => return Ok(vec![stt_bundle(SttPreset::BaseEn)]),
         "stt-small-multi" => return Ok(vec![stt_bundle(SttPreset::SmallMulti)]),
-        "all" | "everything" => {
-            return Ok(vec![
-                brain_bundle(BrainPreset::Fast),
-                brain_bundle(BrainPreset::Balanced),
-                stt_bundle(SttPreset::TinyEn),
-                stt_bundle(SttPreset::BaseEn),
-                stt_bundle(SttPreset::SmallMulti),
-                voice_bundle(),
-                vision_bundle(),
-            ])
-        }
+        // Never pull 2 brains, 3 Whisper sizes and 1.5 GB of vision for "all" — install the lean default pack.
+        "all" | "everything" => return Ok(freedive::models::default_setup_bundles()),
         _ => {}
     }
     let cfg = Config::load_from_paths(paths);
@@ -804,18 +804,32 @@ fn compute_pack_activation(cfg: &Config, bundles: &[ModelBundle], selector: Opti
 
     if let Some(sel) = selector {
         match sel.trim().to_ascii_lowercase().as_str() {
-            "fast" | "lite" | "turbo" => {
+            "" | "default" | "recommended" | "balanced" | "all" | "everything" | "setup"
+            | "bangla+english" | "bangla-en" | "bilingual" => {
+                next.brain = "fast".into();
+                next.speech_model = "multilingual".into();
+                next.stt_language = "auto".into();
+            }
+            "english" | "english-only" | "english_only" | "en" | "en-only" | "fast" | "lite" | "turbo" => {
                 next.brain = "fast".into();
                 next.speech_model = "tiny-en".into();
+                next.stt_language = "en".into();
             }
             "brain-fast" => next.brain = "fast".into(),
             "brain-balanced" => next.brain = "balanced".into(),
-            "stt-tiny-en" | "tiny-en" => next.speech_model = "tiny-en".into(),
-            "stt-base-en" | "base-en" => next.speech_model = "base-en".into(),
+            "stt-tiny-en" | "tiny-en" => {
+                next.speech_model = "tiny-en".into();
+                next.stt_language = "en".into();
+            }
+            "stt-base-en" | "base-en" => {
+                next.speech_model = "base-en".into();
+                next.stt_language = "en".into();
+            }
             "stt-small-multi" | "multilingual" | "multi" | "small-multi" => {
                 next.speech_model = "multilingual".into();
+                next.stt_language = "auto".into();
             }
-            "bangla" | "bangladeshi" => {
+            "bangla" | "bangladeshi" | "bengali" | "bn" => {
                 next.speech_model = "multilingual".into();
                 next.stt_language = "bn".into();
             }
@@ -831,12 +845,19 @@ fn compute_pack_activation(cfg: &Config, bundles: &[ModelBundle], selector: Opti
             .collect();
         if stt_ids.len() == 1 {
             next.speech_model = match stt_ids[0] {
-                "stt-tiny-en" => "tiny-en".into(),
-                "stt-base-en" => "base-en".into(),
+                "stt-tiny-en" => {
+                    next.stt_language = "en".into();
+                    "tiny-en".into()
+                }
+                "stt-base-en" => {
+                    next.stt_language = "en".into();
+                    "base-en".into()
+                }
                 _ => "multilingual".into(),
             };
         }
     }
+    next = next.sanitized();
 
     for b in bundles {
         if b.dir_name == "vision-moondream" {
@@ -875,12 +896,11 @@ fn cmd_models(paths: &Paths, sub: ModelsSub) -> Result<()> {
             println!("All weights come from pinned Hugging Face commits and are verified with SHA-256.\n");
             let list = vec![
                 (brain_bundle(BrainPreset::Fast), "freedive models download brain-fast"),
-                (brain_bundle(BrainPreset::Balanced), "freedive models download brain-balanced"),
-                (stt_bundle(SttPreset::TinyEn), "freedive models download tiny-en"),
-                (stt_bundle(SttPreset::BaseEn), "freedive models download base-en"),
-                (stt_bundle(SttPreset::SmallMulti), "freedive models download bangla"),
+                (stt_bundle(SttPreset::SmallMulti), "freedive models download multilingual (or bangla)"),
                 (voice_bundle(), "freedive models download voice"),
-                (vision_bundle(), "freedive models download vision"),
+                (stt_bundle(SttPreset::TinyEn), "freedive models download tiny-en (English-only 44 MB)"),
+                (brain_bundle(BrainPreset::Balanced), "freedive models download brain-balanced (optional 1.5B)"),
+                (vision_bundle(), "freedive models download vision (optional)"),
             ];
             for (b, cmd) in list {
                 let ok = bundle_ready(&paths.models_dir, &b);
@@ -895,13 +915,24 @@ fn cmd_models(paths: &Paths, sub: ModelsSub) -> Result<()> {
                     }
                 }
             }
-            println!("\nCombined selectors: `fast` (0.5B+tiny.en+Kokoro), `balanced` (1.5B+base.en+Kokoro), `bangla`/`multilingual` (Whisper small), `vision` (Moondream).");
+            println!("\nONE-TIME downloads (download once, then run offline):");
+            println!("  freedive models download           -> Bangla + English pack (~1.09 GB): 0.5B brain + Whisper small Q8 + Kokoro voice");
+            println!("  freedive models download english   -> English-only pack (~875 MB): 0.5B brain + tiny Whisper Q8 (44 MB) + Kokoro voice");
+            println!("Switch language mode with ZERO extra download after the Bangla+English pack (same Whisper model):");
+            println!("  freedive config set stt_language auto   # listen to Bangla OR English");
+            println!("  freedive config set stt_language bn     # only Bangla");
+            println!("  freedive config set stt_language en     # only English");
+            println!("Already-downloaded verified files are skipped automatically when you re-run download.");
             println!("Offline import: `freedive models import D:\\my-models\\kokoro --pack voice`");
             Ok(())
         }
         ModelsSub::Download { selector } => {
             let bundles = bundles_for_selector(paths, &selector)?;
-            println!("Downloading {} pack(s) ({} total) from pinned Hugging Face commits into {}", bundles.len(), human_bytes(bundles.iter().map(|b| b.total_bytes()).sum()), paths.models_dir.display());
+            let already_ready = bundles.iter().filter(|b| bundle_ready(&paths.models_dir, b)).count();
+            println!("Downloading {} pack(s) ({} total pack size) from pinned Hugging Face commits into {}", bundles.len(), human_bytes(bundles.iter().map(|b| b.total_bytes()).sum()), paths.models_dir.display());
+            if already_ready > 0 {
+                println!("{already_ready} pack(s) are already installed — their verified files are skipped (no re-download).");
+            }
             println!("Everything runs locally afterwards — no cloud AI, no Ollama, no Python.\n");
             let cancel = CancelToken::new();
             let last_pct = std::sync::atomic::AtomicI32::new(-10);
@@ -928,25 +959,22 @@ fn cmd_models(paths: &Paths, sub: ModelsSub) -> Result<()> {
                         voice_bundle(),
                         brain_bundle(BrainPreset::Fast),
                         brain_bundle(BrainPreset::Balanced),
+                        stt_bundle(SttPreset::SmallMulti),
                         stt_bundle(SttPreset::TinyEn),
                         stt_bundle(SttPreset::BaseEn),
-                        stt_bundle(SttPreset::SmallMulti),
                         vision_bundle(),
                     ];
                     let mut matched = Vec::new();
                     for b in &all {
                         if b.files.iter().all(|f| {
-                            let base = f.remote.rsplit('/').next().unwrap_or(&f.remote);
-                            folder.join(&f.local_rel).is_file()
-                                || folder.join(&f.remote).is_file()
-                                || folder.join(base).is_file()
+                            freedive::models::downloader::find_source_file(b, f, &folder).is_some()
                         }) {
                             matched.push(b.clone());
                         }
                     }
                     if matched.is_empty() {
                         bail!(
-                            "Could not auto-detect model files in {}.\nRun `freedive models list` to see expected filenames, then use `freedive models import {} --pack <voice|brain-fast|brain-balanced|ears|multilingual|vision>`.",
+                            "Could not auto-detect model files in {}.\nRun `freedive models list` to see expected filenames, then use `freedive models import {} --pack <voice|brain-fast|brain-balanced|ears|multilingual|tiny-en|vision>`.",
                             folder.display(),
                             folder.display()
                         );
@@ -1030,26 +1058,49 @@ fn cmd_model_smoke(
     offline_only: bool,
     work_dir: Option<PathBuf>,
     include_vision: bool,
+    stt_mode: &str,
 ) -> Result<()> {
-    let _ = (paths, brain_selector, offline_only, work_dir, include_vision);
+    let _ = (paths, brain_selector, offline_only, work_dir, include_vision, stt_mode);
     bail!("`model-smoke` requires default features (`local-ai` includes Candle, Whisper and Kokoro). Use the release build without `--no-default-features`.");
 }
 
 #[cfg(feature = "local-ai")]
-fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work_dir: Option<PathBuf>, include_vision: bool) -> Result<()> {
+fn cmd_model_smoke(
+    paths: &Paths,
+    brain_selector: &str,
+    offline_only: bool,
+    work_dir: Option<PathBuf>,
+    include_vision: bool,
+    stt_mode: &str,
+) -> Result<()> {
     let mut report = String::new();
-    report.push_str("## Freedive real local inference smoke test\n\n");
+    let english_only_stt = match stt_mode.trim().to_ascii_lowercase().as_str() {
+        "bilingual" | "default" | "bangla-english" => false,
+        "tiny-en-only" | "tiny-en" | "english-only" | "english" => true,
+        other => bail!("Unknown --stt-mode '{other}'; use 'bilingual' (default) or 'tiny-en-only'."),
+    };
+    let stt_preset = if english_only_stt { SttPreset::TinyEn } else { SttPreset::SmallMulti };
+    report.push_str(&format!(
+        "## Freedive real local inference smoke test\n\n- STT mode: **{}**\n",
+        if english_only_stt {
+            "English-only (`tiny.en` Q8 GGUF, ~44 MB ears — cannot hear Bangla by design)"
+        } else {
+            "Bangla + English (`whisper-small` Q8 GGUF, ~261 MB ears — one model for both)"
+        }
+    ));
 
     let brain_preset = brain_selector.parse::<BrainPreset>().map_err(|e| anyhow::anyhow!(e))?;
-    // Use Whisper tiny.en for fast CPU transcription, Kokoro voices, and Qwen brain pack.
+    // Non-overlapping packs: 1 voice + 1 chosen Whisper + 1 brain (plus opt-in Moondream ONLY if --include-vision).
     let mut needed = vec![
         voice_bundle(),
-        stt_bundle(SttPreset::TinyEn),
+        stt_bundle(stt_preset),
         brain_bundle(brain_preset),
     ];
     if include_vision {
         needed.push(vision_bundle());
     }
+    let needed_mb = human_bytes(needed.iter().map(|b| b.total_bytes()).sum::<u64>());
+    report.push_str(&format!("- Needed bundles total size (already-installed `.verified` files are skipped on download): **{needed_mb}**\n"));
     let missing: Vec<ModelBundle> = needed
         .iter()
         .filter(|b| !bundle_ready(&paths.models_dir, b))
@@ -1057,7 +1108,10 @@ fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work
         .collect();
     if !missing.is_empty() {
         if offline_only {
-            bail!("Models are missing and --offline-only was set: {}", missing.iter().map(|b| b.label.clone()).collect::<Vec<_>>().join(", "));
+            bail!(
+                "Models are missing and --offline-only was set: {}",
+                missing.iter().map(|b| b.label.clone()).collect::<Vec<_>>().join(", ")
+            );
         }
         println!(
             "Downloading missing smoke-test models from Hugging Face ({} total): {}...",
@@ -1073,84 +1127,186 @@ fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work
                 println!("  {}", p.summary_line());
             }
         })?;
+    } else if offline_only {
+        report.push_str("- **Second pass (`--offline-only`): ALL required bundles already installed — 0 bytes downloaded from network.**\n");
+        println!("All smoke bundles already verified on disk — proceeding with --offline-only (zero downloads).");
     }
     for b in &needed {
         if !bundle_ready(&paths.models_dir, b) {
             bail!("Bundle '{}' is not ready after download step", b.id);
         }
-        report.push_str(&format!("- Pack `{}` present at `{}` ({} files)\n", b.id, b.dir(&paths.models_dir).display(), b.files.len()));
+        report.push_str(&format!(
+            "- Pack `{}` present at `{}` ({} files, {:.1} MB)\n",
+            b.id,
+            b.dir(&paths.models_dir).display(),
+            b.files.len(),
+            b.total_bytes() as f64 / 1_000_000.0
+        ));
     }
 
     let work = work_dir.unwrap_or_else(|| paths.screenshots_dir.join("model-smoke"));
     std::fs::create_dir_all(&work)?;
 
     // 1) Kokoro TTS -> WAV
-    #[cfg(feature = "local-ai")]
+    println!("\n[1] Running Kokoro-82M TTS on CPU...");
+    let t_start = std::time::Instant::now();
+    let models_root = paths.models_dir.clone();
+    let sm = SpeechManager::new(default_audio_device());
+    sm.set_tts_factory(move || Ok(Box::new(freedive::speech::engines::KokoroTts::new(&models_root))));
+    let phrase = "Hello from Freedive. The local brain and voice models are working.";
+    let (samples, sr) = sm.synthesize_wav(phrase, "af_heart", 1.0)?;
+    if sr == 0 || samples.len() < sr as usize / 2 {
+        bail!("Kokoro returned suspiciously little audio ({} samples @ {} Hz)", samples.len(), sr);
+    }
+    let peak = samples.iter().fold(0.0f32, |acc, &v| acc.max(v.abs()));
+    if peak < 0.01 {
+        bail!("Kokoro produced near-silent output (peak amplitude {peak})");
+    }
+    let wav_path = work.join("kokoro-smoke.wav");
+    freedive::speech::wav::write_wav(&wav_path, &samples, sr)?;
+    let secs = samples.len() as f64 / sr.max(1) as f64;
+    report.push_str(&format!(
+        "\n### 1. Kokoro-82M TTS (`af_heart`, English voice)\n- Input text: \"{phrase}\"\n- Generated: {secs:.2}s audio, {} samples @ {} Hz, peak amplitude {:.3}, in {:.1}s\n- WAV written: `{}`\n",
+        samples.len(),
+        sr,
+        peak,
+        t_start.elapsed().as_secs_f64(),
+        wav_path.display()
+    ));
+    println!("Kokoro generated {secs:.2}s audio (peak {peak:.3}) -> {}", wav_path.display());
+    drop(sm); // Free Kokoro's F32 weights before Whisper dequantizes (~1 GB RAM) — keeps peak memory low on 8 GB PCs.
+
+    // 2) Whisper STT on CPU — English on chosen preset, plus real Bangla (`bn` and `auto`) on SmallMulti.
+    #[cfg(feature = "local-brain")]
     {
-        println!("\n[1/3] Running Kokoro-82M TTS on CPU...");
-        let t_start = std::time::Instant::now();
-        let models_root = paths.models_dir.clone();
-        let sm = SpeechManager::new(default_audio_device());
-        sm.set_tts_factory(move || Ok(Box::new(freedive::speech::engines::KokoroTts::new(&models_root))));
-        let phrase = "Hello from Freedive. The local brain and voice models are working.";
-        let (samples, sr) = sm.synthesize_wav(phrase, "af_heart", 1.0)?;
-        if sr == 0 || samples.len() < sr as usize / 2 {
-            bail!("Kokoro returned suspiciously little audio ({} samples @ {} Hz)", samples.len(), sr);
+        use freedive::speech::SpeechToText;
+
+        fn bn_char_count(t: &str) -> usize {
+            t.chars().filter(|c| ('\u{0980}'..='\u{09FF}').contains(c)).count()
         }
-        let peak = samples.iter().fold(0.0f32, |acc, &v| acc.max(v.abs()));
-        if peak < 0.01 {
-            bail!("Kokoro produced near-silent output (peak amplitude {peak})");
+        fn norm_words(s: &str) -> Vec<String> {
+            s.to_lowercase()
+                .chars()
+                .map(|c| if c.is_alphanumeric() || ('\u{0981}'..='\u{09CE}').contains(&c) { c } else { ' ' })
+                .collect::<String>()
+                .split_whitespace()
+                .map(|w| w.to_string())
+                .collect()
         }
-        let wav_path = work.join("kokoro-smoke.wav");
-        freedive::speech::wav::write_wav(&wav_path, &samples, sr)?;
-        let secs = samples.len() as f64 / sr.max(1) as f64;
+
+        let wav_bytes = std::fs::read(&wav_path)?;
+        let (decoded, orig_sr) = freedive::speech::wav::decode_wav_to_mono(&wav_bytes)?;
+        let pcm16k = freedive::speech::dsp::resample(&decoded, orig_sr, 16_000);
+        let ref_words = norm_words(phrase);
+        let overlap_with = |hyp: &str, refw: &[String]| -> usize {
+            let hw = norm_words(hyp);
+            refw.iter().filter(|w| hw.iter().any(|h| h == *w)).count()
+        };
+
+        println!(
+            "\n[2] Loading {} (Q8_0 GGUF, dir `{}`) from {} on CPU...",
+            stt_preset.label(),
+            stt_preset.dir_name(),
+            paths.models_dir.display()
+        );
+        let mut stt = freedive::speech::engines::WhisperStt::new(&paths.models_dir, stt_preset);
+
+        let t0 = std::time::Instant::now();
+        let t_en = stt.transcribe(&pcm16k, 16_000, "en")?;
+        let dt_en = t0.elapsed().as_secs_f64();
+        let overlap_en = overlap_with(&t_en, &ref_words);
+        println!("Whisper ('en') transcript: \"{t_en}\" (overlap {overlap_en}/{})", ref_words.len());
+
+        let t1 = std::time::Instant::now();
+        let t_en_auto = stt.transcribe(&pcm16k, 16_000, "auto")?;
+        let dt_en_auto = t1.elapsed().as_secs_f64();
+        let overlap_en_auto = overlap_with(&t_en_auto, &ref_words);
+        println!("Whisper ('auto') on English WAV: \"{t_en_auto}\" (overlap {overlap_en_auto}/{})", ref_words.len());
+
+        if overlap_en < (ref_words.len() * 6) / 10 || t_en.trim().is_empty() {
+            bail!("Whisper Q8 English transcript mismatch ({overlap_en}/{})! Got: '{t_en}'", ref_words.len());
+        }
+        if overlap_en_auto < ref_words.len() / 2 || bn_char_count(&t_en_auto) > 0 {
+            bail!(
+                "Whisper Q8 'auto' did not recognize English on English speech: '{t_en_auto}' (overlap {overlap_en_auto}/{})",
+                ref_words.len()
+            );
+        }
+
         report.push_str(&format!(
-            "\n### 1. Kokoro-82M TTS (`af_heart`)\n- Input text: \"{phrase}\"\n- Generated: {:.2}s audio, {} samples @ {} Hz, peak amplitude {:.3}, in {:.1}s\n- WAV written: `{}`\n",
-            secs, samples.len(), sr, peak, t_start.elapsed().as_secs_f64(), wav_path.display()
+            "\n### 2. {} (Q8_0 GGUF, `{}`) — English WAV\n- Input: Kokoro English WAV (`{orig_sr}` Hz resampled to `16000` Hz)\n- `stt_language=en` transcript: **\"{t_en}\"** ({overlap_en}/{ref_n} words matched, {dt_en:.1}s CPU)\n- `stt_language=auto` transcript: **\"{t_en_auto}\"** ({overlap_en_auto}/{ref_n} words matched, Bengali script chars: {bn_on_en}, {dt_en_auto:.1}s CPU)\n",
+            stt_preset.label(),
+            stt_preset.dir_name(),
+            orig_sr = orig_sr,
+            t_en = t_en,
+            overlap_en = overlap_en,
+            ref_n = ref_words.len(),
+            dt_en = dt_en,
+            t_en_auto = t_en_auto,
+            overlap_en_auto = overlap_en_auto,
+            bn_on_en = bn_char_count(&t_en_auto),
+            dt_en_auto = dt_en_auto,
         ));
-        println!("Kokoro generated {:.2}s audio (peak {:.3}) -> {}", secs, peak, wav_path.display());
 
-        // Decode WAV back and feed to Whisper at 16kHz mono (real end-to-end loop!).
-        println!("\n[2/3] Transcribing the Kokoro WAV with Whisper tiny.en on CPU...");
-        #[cfg(feature = "local-brain")]
-        {
-            let wav_bytes = std::fs::read(&wav_path)?;
-            let (decoded, orig_sr) = freedive::speech::wav::decode_wav_to_mono(&wav_bytes)?;
-            let pcm16k = freedive::speech::dsp::resample(&decoded, orig_sr, 16_000);
-            if orig_sr == sr {
-                report.push_str(&format!("- Round-trip WAV decoded @ {} Hz, resampled to {} samples at 16000 Hz mono\n", orig_sr, pcm16k.len()));
-            }
-            let mut stt = freedive::speech::engines::WhisperStt::new(&paths.models_dir, SttPreset::TinyEn);
-            use freedive::speech::SpeechToText;
-            let t0 = std::time::Instant::now();
-            let transcript = stt.transcribe(&pcm16k, 16_000, "en")?;
-            let dt = t0.elapsed().as_secs_f64();
-
-            let norm = |s: &str| -> Vec<String> {
-                s.to_ascii_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { ' ' }).collect::<String>().split_whitespace().map(|w| w.to_string()).collect()
+        if english_only_stt {
+            // Honest proof of scope: tiny.en is English-only, so Bangla is intentionally NOT tested/claimed here.
+            report.push_str(
+                "\n### 3. Bangla speech scope on English-only mode\n- Skipped intentionally: `tiny.en` is an English-only Whisper model and Freedive never offers Bangla on it. Use the default `bilingual` mode (`whisper-small` Q8) for Bangla.\n",
+            );
+        } else {
+            println!("\n[3] Testing real Bangla speech (bundled 2.9s Bengali recording) with forced 'bn' and 'auto'...");
+            let bn_wav_bytes: &[u8] = include_bytes!("../assets/bangla_smoke.wav");
+            let (bn_samples, bn_sr) = freedive::speech::wav::decode_wav_to_mono(bn_wav_bytes)?;
+            let bn_pcm = if bn_sr != 16_000 {
+                freedive::speech::dsp::resample(&bn_samples, bn_sr, 16_000)
+            } else {
+                bn_samples
             };
-            let ref_words = norm(phrase);
-            let hyp_words = norm(&transcript);
-            let overlap = ref_words.iter().filter(|w| hyp_words.iter().any(|h| h == *w)).count();
-            report.push_str(&format!(
-                "\n### 2. Whisper `tiny.en` STT on Kokoro-generated WAV\n- Transcript: **\"{}\"**\n- Word overlap with source sentence: {}/{} words ({:.0}%), took {:.1}s on CPU\n",
-                transcript,
-                overlap,
-                ref_words.len(),
-                100.0 * overlap as f32 / ref_words.len().max(1) as f32,
-                dt
-            ));
-            println!("Whisper transcript: \"{transcript}\" (overlap {}/{})", overlap, ref_words.len());
-            if overlap < 2 || hyp_words.is_empty() {
-                bail!("Whisper transcript didn't recognize words from Kokoro's speech! Got: '{transcript}'");
+            let bn_ref = "চলে যেতে বাধ্য আমি";
+            let bn_ref_words = norm_words(bn_ref);
+
+            let t2 = std::time::Instant::now();
+            let t_bn = stt.transcribe(&bn_pcm, 16_000, "bn")?;
+            let dt_bn = t2.elapsed().as_secs_f64();
+            let bn_hits = overlap_with(&t_bn, &bn_ref_words);
+            println!("Whisper ('bn') Bangla transcript: \"{t_bn}\" (ref: \"{bn_ref}\", matched {bn_hits}/{})", bn_ref_words.len());
+
+            let t3 = std::time::Instant::now();
+            let t_bn_auto = stt.transcribe(&bn_pcm, 16_000, "auto")?;
+            let dt_bn_auto = t3.elapsed().as_secs_f64();
+            let bn_auto_hits = overlap_with(&t_bn_auto, &bn_ref_words);
+            println!("Whisper ('auto') on Bangla WAV: \"{t_bn_auto}\" (matched {bn_auto_hits}/{})", bn_ref_words.len());
+
+            if bn_char_count(&t_bn) < 6 || bn_hits < 1 {
+                bail!(
+                    "Whisper small Q8 did not transcribe Bangla speech into Bangla matching reference '{bn_ref}': got '{t_bn}' (bn_hits={bn_hits})"
+                );
             }
+            if bn_char_count(&t_bn_auto) < 6 {
+                bail!("Whisper small Q8 'auto' did not detect Bangla on Bangla speech! Got: '{t_bn_auto}'");
+            }
+
+            report.push_str(&format!(
+                "\n### 3. Whisper small Q8 — real Bangla speech (`bn` and 2-language `auto`)\n- Input: bundled real Bengali voice clip `assets/bangla_smoke.wav` ({dur:.2}s @ {bn_sr} Hz), reference **\"{bn_ref}\"** (Apache-2.0, `shhossain/BanglaSpeech2Text`)\n- `stt_language=bn` transcript: **\"{t_bn}\"** (matched {bn_hits}/{ref_n} reference words, {dt_bn:.1}s CPU)\n- `stt_language=auto` transcript: **\"{t_bn_auto}\"** (matched {bn_auto_hits}/{ref_n} reference words, Bengali script chars: {bn_script}, {dt_bn_auto:.1}s CPU — correctly chose Bangla between en/bn)\n",
+                dur = bn_pcm.len() as f64 / 16000.0,
+                bn_sr = bn_sr,
+                bn_ref = bn_ref,
+                t_bn = t_bn,
+                bn_hits = bn_hits,
+                ref_n = bn_ref_words.len(),
+                dt_bn = dt_bn,
+                t_bn_auto = t_bn_auto,
+                bn_auto_hits = bn_auto_hits,
+                bn_script = bn_char_count(&t_bn_auto),
+                dt_bn_auto = dt_bn_auto,
+            ));
         }
     }
 
-    // 3) Qwen brain -> valid Action JSON -> parsed via `parse_brain_decision` into real `Action` values.
+    // 4) Qwen brain -> valid Action JSON -> parsed into real `Action` values.
     #[cfg(feature = "local-brain")]
     {
-        println!("\n[3/3] Loading Qwen2.5 Instruct GGUF brain ({}) on Candle CPU...", brain_preset.label());
+        println!("\n[4] Loading Qwen2.5 Instruct GGUF brain ({}) on Candle CPU...", brain_preset.label());
         let qwen = freedive::brain::qwen::QwenBrain::new(paths.models_dir.clone(), brain_preset, 0.0);
         qwen.reload().context("Load Qwen GGUF weights in Candle")?;
         let req = BrainRequest {
@@ -1167,7 +1323,7 @@ fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work
         let action_labels: Vec<String> = dec.actions.iter().map(|a| a.short_label()).collect();
         let json_ok = dec.actions.iter().any(|a| matches!(a, Action::Open { .. } | Action::Done { .. } | Action::Click { .. }));
         report.push_str(&format!(
-            "\n### 3. Qwen2.5 Instruct (GGUF, Candle) planning decision\n- Goal: \"{}\"\n- Parsed decision: `{}` actions: {}\n- Raw model JSON (truncated): `{}`\n- Inference time on CPU: {:.1}s\n\n**Verdict: Kokoro TTS -> WAV -> Whisper STT loop AND Qwen local brain JSON planning BOTH PASSED with real downloaded weights.**",
+            "\n### 4. Qwen2.5 Instruct (GGUF, Candle) planning decision\n- Goal: \"{}\"\n- Parsed decision: `{}` actions: {}\n- Raw model JSON (truncated): `{}`\n- Inference time on CPU: {:.1}s\n\n**Verdict: PASSED** — all selected models ran locally on CPU from verified weights and produced real outputs.\n",
             req.goal,
             if dec.done { "done=true," } else { "done=false," },
             if action_labels.is_empty() { "(none)".to_string() } else { action_labels.join(", ") },
@@ -1178,15 +1334,13 @@ fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work
         if !json_ok {
             bail!("Qwen's parsed decision did not contain a sensible Action! Raw: {}", dec.raw);
         }
-        // Also verify `parse_brain_decision` directly on clean JSON produced by model (already done in decide -> parse_brain_decision).
         let _ = parse_brain_decision("", freedive::perception::geometry::VirtualScreen { left: 0, top: 0, width: 1920, height: 1080 });
     }
 
     if include_vision {
-        println!("\n[4/4] Running optional Moondream vision model on a synthetic test image...");
+        println!("\n[5] Running optional Moondream vision model on a synthetic test image...");
         #[cfg(feature = "local-brain")]
         {
-            // Build a 756x756 test image: bright red outer field with a big blue square in the middle.
             let w: u32 = 756;
             let h: u32 = 756;
             let mut bgra = vec![0u8; (w * h * 4) as usize];
@@ -1208,7 +1362,7 @@ fn cmd_model_smoke(paths: &Paths, brain_selector: &str, offline_only: bool, work
             let t0 = std::time::Instant::now();
             let ans = model.describe(&frame, "What is in the center of this image and what colors are present?", &CancelToken::new())?;
             report.push_str(&format!(
-                "\n### 4. Optional Moondream vision model (`describe_screen`)\n- Input: synthetic 756x756 red image with a blue square in the center\n- Description: **{}**\n- Took {:.1}s on CPU\n",
+                "\n### 5. Optional Moondream vision model (`describe_screen`)\n- Input: synthetic 756x756 red image with a blue square in the center\n- Description: **{}**\n- Took {:.1}s on CPU\n",
                 ans, t0.elapsed().as_secs_f64()
             ));
             println!("Moondream description: {}", ans);
@@ -1232,18 +1386,36 @@ mod cli_pack_activation_tests {
     #[test]
     fn pack_activation_maps_selectors_to_active_presets() {
         let cfg = Config::default();
-        let fast_bundles = resolve_bundle_selector("fast", cfg.brain_preset(), cfg.stt_preset()).unwrap();
-        let fast_cfg = compute_pack_activation(&cfg, &fast_bundles, Some("fast"));
-        assert_eq!(fast_cfg.brain, "fast");
-        assert_eq!(fast_cfg.stt_preset(), SttPreset::TinyEn);
 
+        // Default one-time download: 0.5B brain + bilingual Whisper small Q8, auto-detects only bn/en.
+        let one = freedive::models::default_setup_bundles();
+        let one_cfg = compute_pack_activation(&cfg, &one, Some("default"));
+        assert_eq!(one_cfg.brain_preset(), BrainPreset::Fast);
+        assert_eq!(one_cfg.stt_preset(), SttPreset::SmallMulti);
+        assert_eq!(one_cfg.stt_language, "auto");
+
+        // Legacy "balanced" selector also downloads only the lean non-overlapping Bangla+English pack.
+        let legacy_bal = compute_pack_activation(&cfg, &one, Some("balanced"));
+        assert_eq!(legacy_bal.stt_preset(), SttPreset::SmallMulti);
+        assert_eq!(legacy_bal.brain_preset(), BrainPreset::Fast);
+
+        // Bangla-only forced mode uses the SAME bilingual model (no extra download).
         let bn = compute_pack_activation(&cfg, &[], Some("bangla"));
         assert_eq!(bn.stt_preset(), SttPreset::SmallMulti);
         assert_eq!(bn.stt_language, "bn");
 
-        let ml = compute_pack_activation(&cfg, &[], Some("multilingual"));
+        // English-only light pack downloads tiny.en Q8 (~44 MB) and forces English.
+        let en_bundles = resolve_bundle_selector("english", cfg.brain_preset(), cfg.stt_preset()).unwrap();
+        assert!(en_bundles.iter().any(|b| b.id == "stt-tiny-en"));
+        let en_cfg = compute_pack_activation(&cfg, &en_bundles, Some("english"));
+        assert_eq!(en_cfg.brain_preset(), BrainPreset::Fast);
+        assert_eq!(en_cfg.stt_preset(), SttPreset::TinyEn);
+        assert_eq!(en_cfg.stt_language, "en");
+
+        // Switching back to auto on the bilingual model works via compute_pack_activation("multilingual").
+        let ml = compute_pack_activation(&en_cfg, &[], Some("multilingual"));
         assert_eq!(ml.stt_preset(), SttPreset::SmallMulti);
-        assert_eq!(ml.stt_language, cfg.stt_language);
+        assert_eq!(ml.stt_language, "auto");
 
         let bf = compute_pack_activation(&cfg, &[], Some("brain-fast"));
         assert_eq!(bf.brain_preset(), BrainPreset::Fast);
@@ -1252,4 +1424,3 @@ mod cli_pack_activation_tests {
         assert!(vision.vision_enabled);
     }
 }
-

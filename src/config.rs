@@ -122,11 +122,12 @@ pub struct Config {
     pub speed: SpeedPreset,
     /// Mouse speed multiplier (1.0 = balanced default). Higher = faster cursor moves.
     pub mouse_speed: f32,
-    /// Local LLM brain pack: "balanced" (Qwen2.5 1.5B) or "fast" (Qwen2.5 0.5B).
+    /// Local LLM brain pack: "fast" (Qwen2.5 0.5B, default) or "balanced" (Qwen2.5 1.5B, optional).
     pub brain: String,
-    /// Local Whisper pack: "base-en", "tiny-en" or "multilingual".
+    /// Local Whisper pack: "multilingual" (Bangla + English, default) or "tiny-en" (English-only 44 MB). Legacy: "base-en".
     pub speech_model: String,
-    /// Spoken language hint for multilingual Whisper (e.g. "en", "bn", "hi"). Ignored by English-only packs.
+    /// Spoken language for listening: "auto" (Bangla or English), "bn" (Bangla), or "en" (English only).
+    /// Ignored by English-only `.en` packs. Only these 2 languages are enabled.
     pub stt_language: String,
     /// Kokoro voice id (e.g. "af_heart", "am_michael", "bf_emma").
     pub voice: String,
@@ -156,9 +157,9 @@ impl Default for Config {
         Self {
             speed: SpeedPreset::Balanced,
             mouse_speed: 1.0,
-            brain: "balanced".into(),
-            speech_model: "base-en".into(),
-            stt_language: "en".into(),
+            brain: "fast".into(),
+            speech_model: "multilingual".into(),
+            stt_language: "auto".into(),
             voice: "af_heart".into(),
             voice_speed: 1.05,
             speak_responses: true,
@@ -204,6 +205,21 @@ impl Config {
         self.overlay_duration_ms = self.overlay_duration_ms.clamp(300, 60_000);
         self.llm_temperature = self.llm_temperature.clamp(0.0, 1.2);
         self.voice = crate::models::catalog::find_voice(&self.voice).id.to_string();
+        self.brain = match self.brain_preset() {
+            BrainPreset::Fast => "fast".into(),
+            BrainPreset::Balanced => "balanced".into(),
+        };
+        self.speech_model = match self.stt_preset() {
+            SttPreset::TinyEn => "tiny-en".into(),
+            SttPreset::BaseEn => "base-en".into(),
+            SttPreset::SmallMulti => "multilingual".into(),
+        };
+        self.stt_language = if !self.stt_preset().multilingual() {
+            // tiny.en / legacy base.en weights have only an English vocabulary (no <|bn|> token).
+            "en".into()
+        } else {
+            normalize_stt_language(&self.stt_language).unwrap_or("auto").to_string()
+        };
         self
     }
 
@@ -214,11 +230,11 @@ impl Config {
     }
 
     pub fn brain_preset(&self) -> BrainPreset {
-        self.brain.parse().unwrap_or(BrainPreset::Balanced)
+        self.brain.parse().unwrap_or(BrainPreset::Fast)
     }
 
     pub fn stt_preset(&self) -> SttPreset {
-        self.speech_model.parse().unwrap_or(SttPreset::BaseEn)
+        self.speech_model.parse().unwrap_or(SttPreset::SmallMulti)
     }
 
     pub fn load_from_paths(paths: &Paths) -> Self {
@@ -278,19 +294,41 @@ impl Config {
                 self.brain = p.dir_name().strip_prefix("brain-").unwrap_or(p.dir_name()).to_string();
             }
             "speech_model" | "stt" => {
-                if value.trim().eq_ignore_ascii_case("bangla") {
-                    self.stt_language = "bn".into();
-                } else if matches!(value.trim().to_ascii_lowercase().as_str(), "base-en" | "tiny-en" | "tinyen" | "baseen") {
+                let v = value.trim().to_ascii_lowercase();
+                if matches!(v.as_str(), "english-only" | "english" | "en-only") {
+                    self.speech_model = "tiny-en".into();
                     self.stt_language = "en".into();
+                } else {
+                    let p: SttPreset = value.parse().map_err(anyhow::Error::msg)?;
+                    self.speech_model = match p {
+                        SttPreset::TinyEn => "tiny-en".into(),
+                        SttPreset::BaseEn => "base-en".into(),
+                        SttPreset::SmallMulti => "multilingual".into(),
+                    };
+                    if p == SttPreset::SmallMulti {
+                        if matches!(v.as_str(), "bangla" | "bangladeshi" | "bn" | "bengali") {
+                            self.stt_language = "bn".into();
+                        }
+                    } else {
+                        self.stt_language = "en".into();
+                    }
                 }
-                let p: SttPreset = value.parse().map_err(anyhow::Error::msg)?;
-                self.speech_model = match p {
-                    SttPreset::TinyEn => "tiny-en".into(),
-                    SttPreset::BaseEn => "base-en".into(),
-                    SttPreset::SmallMulti => "multilingual".into(),
-                };
             }
-            "stt_language" | "language" => self.stt_language = value.trim().to_ascii_lowercase(),
+            "stt_language" | "language" => {
+                let l = normalize_stt_language(value).ok_or_else(|| {
+                    anyhow::anyhow!(
+                        "Unsupported stt_language '{}'. Freedive supports only Bangla ('bn'), English ('en'), or 'auto' (auto-detect between Bangla and English).",
+                        value.trim()
+                    )
+                })?;
+                if l != "en" && !self.stt_preset().multilingual() {
+                    return Err(anyhow::anyhow!(
+                        "stt_language='{}' needs the Bangla+English model (multilingual), not tiny.en English-only ears. Switch model first with: freedive config set speech_model multilingual (ears ~261 MB). Or keep English-only mode with: freedive config set stt_language en",
+                        l
+                    ));
+                }
+                self.stt_language = l.to_string();
+            }
             "voice" => {
                 let v = value.trim();
                 anyhow::ensure!(
@@ -316,6 +354,17 @@ impl Config {
         let clean = self.clone().sanitized();
         *self = clean;
         Ok(())
+    }
+}
+
+/// Normalize a spoken-language hint to the two languages this build listens in (`"en"`, `"bn"`) or `"auto"`.
+/// Returns `None` for any other language so `config set` can give a clear error.
+pub fn normalize_stt_language(s: &str) -> Option<&'static str> {
+    match s.trim().trim_matches('"').to_ascii_lowercase().as_str() {
+        "" | "auto" | "default" => Some("auto"),
+        "en" | "eng" | "english" => Some("en"),
+        "bn" | "ben" | "bangla" | "bengali" | "bangladeshi" => Some("bn"),
+        _ => None,
     }
 }
 
@@ -367,5 +416,27 @@ mod tests {
         assert!(cfg.set_key("speed", "ludicrous").is_err());
         assert_eq!(cfg.get_key("speed").as_deref(), Some("fast"));
         assert_eq!(cfg.get_key("mouse_speed").as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn language_scope_is_bangla_and_english_only() {
+        let mut cfg = Config::default();
+        assert_eq!(cfg.brain, "fast");
+        assert_eq!(cfg.stt_preset(), SttPreset::SmallMulti);
+        assert_eq!(cfg.stt_language, "auto");
+        cfg.set_key("stt_language", "bn").unwrap();
+        assert_eq!(cfg.stt_language, "bn");
+        cfg.set_key("language", "english").unwrap();
+        assert_eq!(cfg.stt_language, "en");
+        cfg.set_key("stt_language", "auto").unwrap();
+        assert_eq!(cfg.stt_language, "auto");
+        assert!(cfg.set_key("stt_language", "hi").is_err());
+        assert!(cfg.set_key("stt_language", "ja").is_err());
+        // Old v0.1.0 config.toml values sanitize cleanly instead of failing.
+        assert_eq!(normalize_stt_language("hi"), None);
+        let tmp = tempfile::tempdir().unwrap();
+        let p = tmp.path().join("config.toml");
+        fs::write(&p, "stt_language = \"hi\"\n").unwrap();
+        assert_eq!(Config::load(&p).stt_language, "auto");
     }
 }

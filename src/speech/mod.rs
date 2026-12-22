@@ -124,7 +124,7 @@ impl SpeechManager {
             audio,
             voice: RwLock::new("af_heart".into()),
             voice_speed: Mutex::new(1.05),
-            stt_language: RwLock::new("en".into()),
+            stt_language: RwLock::new("auto".into()),
             enabled: AtomicBool::new(true),
         }
     }
@@ -149,10 +149,9 @@ impl SpeechManager {
     }
 
     pub fn set_stt_language(&self, lang: &str) {
-        let l = lang.trim().trim_matches('"').to_string();
-        if !l.is_empty() {
-            *write(&self.stt_language) = l;
-        }
+        // Language scope is fixed to Bangla (`bn`) and English (`en`), plus `auto` between only those two.
+        let l = crate::config::normalize_stt_language(lang).unwrap_or("auto").to_string();
+        *write(&self.stt_language) = l;
     }
 
     pub fn set_enabled(&self, on: bool) {

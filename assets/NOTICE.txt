@@ -1,0 +1,14 @@
+Freedive assets NOTICE
+======================
+
+1. melfilters.bytes / melfilters128.bytes
+   Whisper log-mel filterbank matrices compatible with OpenAI Whisper (MIT License).
+
+2. bangla_smoke.wav (92,878 bytes, 16 kHz, 16-bit PCM mono, ~2.9s)
+   Real Bengali speech sample used ONLY by `freedive model-smoke` to prove offline Bangla STT accuracy.
+   Source: https://github.com/shhossain/BanglaSpeech2Text/blob/main/test/test.wav
+   Upstream repository: shhossain/BanglaSpeech2Text
+   Upstream commit of `main` at retrieval: f27767e6232f4cacb649df8599b844d2b03e3d77
+   Reference transcript (from upstream `test/test.py`, variable `TEST_WAV_TEXT`): চলে যেতে বাধ্য আমি
+   License: Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
+   SHA-256: 23f33cc9f79472059ebd0b05016fe69f07a437407f8ac7548e18621d8c2b4b29

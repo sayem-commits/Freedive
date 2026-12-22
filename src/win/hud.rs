@@ -474,7 +474,40 @@ fn submit_input_text(hwnd: HWND, st: &HudRunState) {
         // Handle simple HUD-local commands for convenience ("/models", "/voice", "/stop", "/speed fast").
         let low = text.to_ascii_lowercase();
         if low == "/models" {
-            start_model_download(hwnd, st, DownloadChoice::Balanced);
+            start_model_download(hwnd, st, DownloadChoice::BilingualPack);
+            return;
+        }
+        if low == "/bn" || low == "/en" || low == "/auto" {
+            let cur_cfg = crate::Config::load_from_paths(&st.shared.paths);
+            if matches!(low.as_str(), "/bn" | "/auto") && !cur_cfg.stt_preset().multilingual() {
+                let multi_ready = crate::speech::engines::WhisperStt::is_ready(
+                    &st.shared.paths.models_dir,
+                    SttPreset::SmallMulti,
+                );
+                if !multi_ready {
+                    append_log_now(
+                        &st.shared,
+                        "Bangla (`/bn` or `/auto`) needs our ONE bilingual Whisper model (~261 MB). You currently have the tiny English-only model (~44 MB) selected. Download the Bangla+English model once with: freedive models download multilingual  (or HUD Models -> Yes). After that, switching between /bn, /en and /auto costs 0 MB forever!",
+                    );
+                    return;
+                }
+                let lang = low.trim_start_matches('/').to_string();
+                let _ = st.shared.agent.update_config(move |c| {
+                    c.speech_model = "multilingual".into();
+                    c.stt_language = lang;
+                });
+            } else {
+                let lang = low.trim_start_matches('/').to_string();
+                let _ = st.shared.agent.update_config(move |c| {
+                    c.stt_language = lang;
+                });
+            }
+            let msg = match low.as_str() {
+                "/bn" => "Listening mode: Bangla (বাংলা) only. Switched on the ONE shared bilingual Whisper model — 0 MB extra download.",
+                "/en" => "Listening mode: English only. Switched `stt_language=en` on your current installed Whisper model — 0 MB downloaded!",
+                _ => "Listening mode: auto (detects Bangla or English only). 0 MB downloaded on your current installed bilingual Whisper model.",
+            };
+            append_log_now(&st.shared, msg);
             return;
         }
         if low == "/stop" {
@@ -511,11 +544,13 @@ fn agent_config_speed(agent: Arc<Agent>) -> SpeedPreset {
 
 #[derive(Clone, Copy)]
 enum DownloadChoice {
-    Balanced,
-    Fast,
-    VoiceOnly,
+    /// One-time Bangla + English pack: Qwen 0.5B + Whisper small Q8 (bn/en) + Kokoro (~1.09 GB).
+    BilingualPack,
+    /// One-time English-only pack: Qwen 0.5B + tiny.en Q8 (~44 MB) + Kokoro (~875 MB).
+    EnglishOnlyPack,
+    /// Just the 261 MB Whisper small Q8 (Bangla + English) ears pack.
     MultiSpeech,
-    BanglaSpeech,
+    /// Optional Moondream vision (~1.52 GB).
     Vision,
 }
 
@@ -526,15 +561,11 @@ fn start_model_download(hwnd: HWND, st: &HudRunState, choice: DownloadChoice) {
     }
     let cfg = read(&st.shared.agent.config).clone();
     let bundles = match choice {
-        DownloadChoice::Balanced => {
-            crate::models::default_setup_bundles(BrainPreset::Balanced, SttPreset::BaseEn)
+        DownloadChoice::BilingualPack => crate::models::default_setup_bundles(),
+        DownloadChoice::EnglishOnlyPack => {
+            crate::models::resolve_bundle_selector("english", cfg.brain_preset(), cfg.stt_preset()).unwrap_or_default()
         }
-        DownloadChoice::Fast => {
-            crate::models::resolve_bundle_selector("fast", cfg.brain_preset(), cfg.stt_preset()).unwrap_or_default()
-        }
-        DownloadChoice::VoiceOnly => vec![voice_bundle()],
         DownloadChoice::MultiSpeech => vec![stt_bundle(SttPreset::SmallMulti)],
-        DownloadChoice::BanglaSpeech => vec![stt_bundle(SttPreset::SmallMulti)],
         DownloadChoice::Vision => vec![vision_bundle()],
     };
     let total_bytes: u64 = bundles.iter().map(|b| b.total_bytes()).sum();
@@ -544,7 +575,7 @@ fn start_model_download(hwnd: HWND, st: &HudRunState, choice: DownloadChoice) {
     append_log_now(
         &st.shared,
         &format!(
-            "Downloading models ({} total) from Hugging Face directly into {} — SHA-256 verified, Apache-2.0 licensed. Your mouse/keyboard stays free for you while this runs.",
+            "Downloading models ({} pack size; already-verified files are skipped automatically — 1-time download) from Hugging Face into {} — SHA-256 verified. Runs 100% offline afterwards. Your mouse/keyboard stays free while this runs.",
             human_bytes(total_bytes),
             st.shared.paths.models_dir.display()
         ),
@@ -567,16 +598,28 @@ fn start_model_download(hwnd: HWND, st: &HudRunState, choice: DownloadChoice) {
             match r {
                 Ok(()) => {
                     match choice {
+                        DownloadChoice::BilingualPack => {
+                            let _ = shared.agent.update_config(|c| {
+                                c.brain = "fast".into();
+                                c.speech_model = "multilingual".into();
+                                c.stt_language = "auto".into();
+                            });
+                            append_log_now(&shared, "One-time Bangla + English setup complete! Press Ctrl+Shift+Space and speak in Bangla OR English. Type /bn (Bangla only), /en (English only), or /auto (both) to switch anytime — zero extra download! Example Bangla commands: 'নোটপ্যাড খোলো', 'স্ক্রিনশট নাও', 'ভলিউম বাড়াও'. (Spoken replies use English Kokoro voices.)");
+                        }
+                        DownloadChoice::EnglishOnlyPack => {
+                            let _ = shared.agent.update_config(|c| {
+                                c.brain = "fast".into();
+                                c.speech_model = "tiny-en".into();
+                                c.stt_language = "en".into();
+                            });
+                            append_log_now(&shared, "English-only pack installed and enabled (tiny English Whisper Q8, 0.5B brain, Kokoro voice)! Want Bangla later? 'More AI packs' -> [No] adds just the ~261 MB Bangla+English ears.");
+                        }
                         DownloadChoice::MultiSpeech => {
                             let _ = shared.agent.update_config(|c| {
-                                let _ = c.set_key("speech_model", "multilingual");
+                                c.speech_model = "multilingual".into();
+                                c.stt_language = "auto".into();
                             });
-                        }
-                        DownloadChoice::BanglaSpeech => {
-                            let _ = shared.agent.update_config(|c| {
-                                let _ = c.set_key("speech_model", "bangla");
-                            });
-                            append_log_now(&shared, "Bangla & multilingual speech recognition enabled (speech_model=multilingual, stt_language=bn). Tip: press Ctrl+Shift+Space to talk in Bangla! (Voice replies use Kokoro English voices — Bangla speech output is not supported by Kokoro.)");
+                            append_log_now(&shared, "Bangla + English speech recognition enabled (one Whisper model for both, stt_language auto-detects Bangla/English). Type /bn for Bangla only or /en for English only — 0 MB extra download. (Spoken replies use Kokoro English voices.)");
                         }
                         DownloadChoice::Vision => {
                             let _ = shared.agent.update_config(|c| {
@@ -584,7 +627,6 @@ fn start_model_download(hwnd: HWND, st: &HudRunState, choice: DownloadChoice) {
                             });
                             append_log_now(&shared, "Moondream local vision is installed and enabled! Ask \"describe screen\" or \"what do you see on my screen\" to get a local AI description.");
                         }
-                        _ => {}
                     }
                     shared.agent.apply_config(&read(&shared.agent.config).clone());
                     events.emit(AgentEvent::ModelsChanged);
@@ -732,39 +774,31 @@ unsafe extern "system" fn hud_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         append_log_now(&st.shared, &msg);
                     }
                     ID_MODELS => {
-                        // Quick menu via choice dialog: Yes = Balanced AI pack, No = Fast AI pack, Cancel = More options.
-                        let b_bal = crate::models::default_setup_bundles(BrainPreset::Balanced, SttPreset::BaseEn);
-                        let b_fast = crate::models::resolve_bundle_selector("fast", BrainPreset::Fast, SttPreset::TinyEn).unwrap_or_default();
-                        let total_bal: u64 = b_bal.iter().map(|b| b.total_bytes()).sum();
-                        let total_fast: u64 = b_fast.iter().map(|b| b.total_bytes()).sum();
+                        // One-time language-focused download: Yes = Bangla + English, No = English-only, Cancel = close.
+                        let b_bi = crate::models::default_setup_bundles();
+                        let b_en = crate::models::resolve_bundle_selector("english", BrainPreset::Fast, SttPreset::TinyEn).unwrap_or_default();
+                        let total_bi: u64 = b_bi.iter().map(|b| b.total_bytes()).sum();
+                        let total_en: u64 = b_en.iter().map(|b| b.total_bytes()).sum();
                         let text = format!(
-                            "Choose which local AI model pack to download from Hugging Face:\n\n\
-                             [Yes] Balanced Pack (~{}) — Qwen2.5 1.5B brain + Whisper base.en (English) + Kokoro voice (10 voices)\n\
-                             [No] Fast Pack (~{}) — Qwen2.5 0.5B brain (lighter) + Whisper tiny.en + Kokoro voice\n\
-                             [Cancel] Show options for ONLY voice, or multilingual Whisper small (Bangla etc.)\n\n\
-                             All models run 100% offline inside freedive.exe (Qwen & Kokoro: Apache-2.0; Whisper: MIT).",
-                            human_bytes(total_bal),
-                            human_bytes(total_fast)
+                            "Download local AI models from Hugging Face ONCE, then run 100% offline.\n\
+                             Only Bangla and English are enabled (not 99 languages). Already-downloaded files are never re-downloaded.\n\n\
+                             [Yes] Bangla + English — ONE-TIME pack (~{})\n\
+                                 • Qwen 0.5B fast brain (~498 MB) + ONE Whisper small Q8 model that understands BOTH Bangla and English (~261 MB) + Kokoro voice (~332 MB)\n\
+                                 • Switch later between Bangla-only, English-only, and Bangla+English auto for 0 MB extra download (/bn, /en, /auto)\n\n\
+                             [No] English ONLY — smallest & fastest pack (~{})\n\
+                                 • Qwen 0.5B brain (~498 MB) + tiny English-only Whisper Q8 (only ~44 MB ears!) + Kokoro voice (~332 MB)\n\
+                                 • Understands English speech only (no Bangla)\n\n\
+                             [Cancel] Close",
+                            human_bytes(total_bi),
+                            human_bytes(total_en)
                         );
                         let wt = wide(&text);
-                        let wtitle = wide("Freedive - Download local AI models");
+                        let wtitle = wide("Freedive — One-time AI model download (Bangla & English)");
                         let r = MessageBoxW(hwnd, PCWSTR(wt.as_ptr()), PCWSTR(wtitle.as_ptr()), MB_YESNOCANCEL | MB_ICONQUESTION);
                         if r == IDYES {
-                            start_model_download(hwnd, st, DownloadChoice::Balanced);
+                            start_model_download(hwnd, st, DownloadChoice::BilingualPack);
                         } else if r == IDNO {
-                            start_model_download(hwnd, st, DownloadChoice::Fast);
-                        } else {
-                            let extra = "Choose voice or multilingual speech model:\n\n\
-                                         [Yes] Multilingual speech recognition — Whisper small (99 languages including Bangla, ~1 GB)\n\
-                                         [No] Kokoro natural voice only (~335 MB)\n\
-                                         [Cancel] Never mind";
-                            let we = wide(extra);
-                            let r2 = MessageBoxW(hwnd, PCWSTR(we.as_ptr()), PCWSTR(wtitle.as_ptr()), MB_YESNOCANCEL | MB_ICONQUESTION);
-                            if r2 == IDYES {
-                                start_model_download(hwnd, st, DownloadChoice::MultiSpeech);
-                            } else if r2 == IDNO {
-                                start_model_download(hwnd, st, DownloadChoice::VoiceOnly);
-                            }
+                            start_model_download(hwnd, st, DownloadChoice::EnglishOnlyPack);
                         }
                     }
                     ID_DOWNLOAD_VOICE => {
@@ -776,7 +810,7 @@ unsafe extern "system" fn hud_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         let vision_size = human_bytes(vision_bundle().total_bytes());
                         let multi_size = human_bytes(stt_bundle(SttPreset::SmallMulti).total_bytes());
                         let info = format!(
-                            "Local models status:\n- Brain (Qwen2.5): {}\n- Ears (Whisper STT): {}\n- Voice (Kokoro TTS): {}\n- Vision (Moondream, optional): {}\n\nDownload EXTRA local AI packs now?\n\n[Yes] Download Moondream local vision (~{}) — describe what is on screen in plain words (\"describe screen\")\n\n[No] Download Bangla & Multilingual speech recognition (~{}) — Whisper small (99 languages) and switch speech_model to multilingual (stt_language=bn)\n\n[Cancel] Close (models folder: {})",
+                            "Local models status (language scope: Bangla & English):\n- Brain (Qwen2.5): {}\n- Ears (Whisper STT): {}\n- Voice (Kokoro TTS): {}\n- Vision (Moondream, optional): {}\n\nOptional extras (NOT needed for normal Bangla+English use — pick these only if you want them):\n\n[Yes] Optional Moondream vision (~{}) — describe what is on screen in plain words (\"describe screen\")\n\n[No] Bangla + English ears only (~{}) — ONE Whisper small Q8 model for Bangla AND English (replaces tiny English-only ears without re-downloading brain or voice; enables auto bn/en)\n\n[Cancel] Close (models folder: {})",
                             if brain_ok { "installed" } else { "not downloaded yet" },
                             if stt_ok { "installed" } else { "not downloaded yet" },
                             if v_ok { "installed" } else { "not downloaded yet" },
@@ -791,7 +825,7 @@ unsafe extern "system" fn hud_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lpa
                         if r == IDYES {
                             start_model_download(hwnd, st, DownloadChoice::Vision);
                         } else if r == IDNO {
-                            start_model_download(hwnd, st, DownloadChoice::BanglaSpeech);
+                            start_model_download(hwnd, st, DownloadChoice::MultiSpeech);
                         }
                     }
                     _ => {}

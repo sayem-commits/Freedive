@@ -1,5 +1,6 @@
 //! In-process neural speech engines:
-//! - `WhisperStt` (`local-brain`): OpenAI Whisper (tiny.en / base.en / small multilingual incl. Bangla) on Candle.
+//! - `WhisperStt`: OpenAI Whisper for **Bangla and English** (`Whisper small Q8` multilingual GGUF by default,
+//!   plus optional tiny English-only `tiny.en Q8` GGUF, and legacy FP32 `base.en` if already installed).
 //! - `KokoroTts` (`local-ai`): Kokoro-82M TTS on Candle via `any-tts` (pure-Rust phonemizer, no espeak binary needed).
 
 use std::path::{Path, PathBuf};
@@ -14,11 +15,50 @@ use super::SpeechToText;
 #[cfg(feature = "local-brain")]
 use crate::models::catalog::{stt_bundle, SttPreset};
 #[cfg(feature = "local-brain")]
-use crate::models::downloader::bundle_ready;
+use crate::models::downloader::{bundle_ready, file_ready};
 
 // ============================================================================
 // Whisper STT (Candle)
 // ============================================================================
+
+#[cfg(feature = "local-brain")]
+enum WhisperModel {
+    Normal(candle_transformers::models::whisper::model::Whisper),
+    Quantized(candle_transformers::models::whisper::quantized_model::Whisper),
+}
+
+#[cfg(feature = "local-brain")]
+impl WhisperModel {
+    fn encoder_forward(
+        &mut self,
+        mel: &candle_core::Tensor,
+        flush_kv_cache: bool,
+    ) -> candle_core::Result<candle_core::Tensor> {
+        match self {
+            Self::Normal(m) => m.encoder.forward(mel, flush_kv_cache),
+            Self::Quantized(m) => m.encoder.forward(mel, flush_kv_cache),
+        }
+    }
+
+    fn decoder_forward(
+        &mut self,
+        tokens: &candle_core::Tensor,
+        audio_features: &candle_core::Tensor,
+        flush_kv_cache: bool,
+    ) -> candle_core::Result<candle_core::Tensor> {
+        match self {
+            Self::Normal(m) => m.decoder.forward(tokens, audio_features, flush_kv_cache),
+            Self::Quantized(m) => m.decoder.forward(tokens, audio_features, flush_kv_cache),
+        }
+    }
+
+    fn final_linear(&self, x: &candle_core::Tensor) -> candle_core::Result<candle_core::Tensor> {
+        match self {
+            Self::Normal(m) => m.decoder.final_linear(x),
+            Self::Quantized(m) => m.decoder.final_linear(x),
+        }
+    }
+}
 
 #[cfg(feature = "local-brain")]
 pub struct WhisperStt {
@@ -29,7 +69,7 @@ pub struct WhisperStt {
 
 #[cfg(feature = "local-brain")]
 struct WhisperSession {
-    model: candle_transformers::models::whisper::model::Whisper,
+    model: WhisperModel,
     cfg: candle_transformers::models::whisper::Config,
     tokenizer: tokenizers::Tokenizer,
     suppress_mask: candle_core::Tensor,
@@ -61,7 +101,7 @@ impl WhisperStt {
         }
         if !bundle_ready_from_dir(&self.dir, self.preset) {
             bail!(
-                "Speech recognition model '{}' is not installed in {}.\nDownload it with: freedive models download ears   (or `freedive models download multilingual` for Bangla / 99 languages, ~967 MB)",
+                "Speech recognition model '{}' is not installed in {}.\nDownload it once with:\n  freedive models download\nOr just the Bangla+English ears (~261 MB):\n  freedive models download multilingual",
                 self.preset.label(),
                 self.dir.display()
             );
@@ -84,15 +124,44 @@ impl WhisperStt {
             .collect();
 
         let device = candle_core::Device::Cpu;
-        let weights = self.dir.join("model.safetensors");
-        // SAFETY: The file path is verified by SHA-256 against a pinned HF revision, mapped read-only
-        // into memory and kept alive on disk for the duration of the process.
-        let vb = unsafe {
-            candle_nn::VarBuilder::from_mmaped_safetensors(&[weights], candle_core::DType::F32, &device)
-        }
-        .map_err(|e| anyhow::anyhow!("map Whisper weights {}: {e}", self.dir.display()))?;
-        let model = candle_transformers::models::whisper::model::Whisper::load(&vb, cfg.clone())
-            .map_err(|e| anyhow::anyhow!("load Whisper network weights: {e}"))?;
+        let model = if self.preset.is_quantized() {
+            // Weights on disk/download are compact Q8_0 GGUF (~261 MB for small, ~42 MB for tiny.en).
+            // `QMatMul` caches `CANDLE_DEQUANTIZE_ALL` in a `thread_local!` on FIRST use in each thread.
+            // Loading on a dedicated, short-lived thread with `CANDLE_DEQUANTIZE_ALL=1` dequantizes Whisper's
+            // Q8_0 linear weights ONCE into F32 `Tensor` so inference runs via fast BLAS `gemm` (runtime AVX2/FMA
+            // or SSE2 on any CPU — no `+avx2` RUSTFLAGS needed), WITHOUT touching `thread_local!` on our main/agent
+            // thread (so Qwen's GGUF brain on that thread stays quantized in RAM!).
+            let prev_env = std::env::var("CANDLE_DEQUANTIZE_ALL").ok();
+            // scope.spawn runs on a REAL new thread (plain scope closure would run on the current thread!).
+            let m_res = std::thread::scope(|scope| {
+                let handle = scope.spawn(|| -> Result<_> {
+                    std::env::set_var("CANDLE_DEQUANTIZE_ALL", "1");
+                    let gguf_path = self.dir.join("model.gguf");
+                    let vb = candle_transformers::quantized_var_builder::VarBuilder::from_gguf(&gguf_path, &device)
+                        .map_err(|e| anyhow::anyhow!("load Whisper GGUF {}: {e}", gguf_path.display()))?;
+                    let m = candle_transformers::models::whisper::quantized_model::Whisper::load(&vb, cfg.clone())
+                        .map_err(|e| anyhow::anyhow!("load quantized Whisper network weights: {e}"))?;
+                    Ok(m)
+                });
+                handle.join().unwrap_or_else(|_| Err(anyhow::anyhow!("Whisper GGUF loader thread panicked")))
+            });
+            match &prev_env {
+                Some(v) => std::env::set_var("CANDLE_DEQUANTIZE_ALL", v),
+                None => std::env::remove_var("CANDLE_DEQUANTIZE_ALL"),
+            }
+            WhisperModel::Quantized(m_res?)
+        } else {
+            let weights = self.dir.join("model.safetensors");
+            // SAFETY: The file path is verified by SHA-256 against a pinned HF revision, mapped read-only
+            // into memory and kept alive on disk for the duration of the process.
+            let vb = unsafe {
+                candle_nn::VarBuilder::from_mmaped_safetensors(&[weights], candle_core::DType::F32, &device)
+            }
+            .map_err(|e| anyhow::anyhow!("map Whisper weights {}: {e}", self.dir.display()))?;
+            let model = candle_transformers::models::whisper::model::Whisper::load(&vb, cfg.clone())
+                .map_err(|e| anyhow::anyhow!("load Whisper network weights: {e}"))?;
+            WhisperModel::Normal(model)
+        };
 
         let token = |s: &str| -> Result<u32> {
             tokenizer
@@ -115,6 +184,21 @@ impl WhisperStt {
                 if (tid as usize) < suppress.len() {
                     suppress[tid as usize] = f32::NEG_INFINITY;
                 }
+            }
+        }
+        for id in [sot, transcribe_tok] {
+            if (id as usize) < suppress.len() {
+                suppress[id as usize] = f32::NEG_INFINITY;
+            }
+        }
+        if self.preset.multilingual() {
+            // Whisper's 99 language-tag tokens sit strictly between `<|startoftranscript|>` and `<|transcribe|>`.
+            // We push the chosen `<|bn|>` or `<|en|>` directly in the prompt (input tokens are not masked by
+            // `suppress_mask`), and mask language tags from OUTPUT logits so decoding never jumps into Hindi,
+            // Urdu, Assamese, Chinese, etc. mid-sentence — only Bangla or English comes out.
+            let end = transcribe_tok.saturating_sub(1).min(suppress.len() as u32);
+            for tid in (sot + 1)..end {
+                suppress[tid as usize] = f32::NEG_INFINITY;
             }
         }
         let suppress_mask = candle_core::Tensor::new(suppress.as_slice(), &device)?;
@@ -157,27 +241,34 @@ impl WhisperStt {
         let mel_tensor = Tensor::from_vec(mel_buf, (1, s.cfg.num_mel_bins, target_frames), &s.device)?;
         let audio_features = s
             .model
-            .encoder
-            .forward(&mel_tensor, true)
+            .encoder_forward(&mel_tensor, true)
             .map_err(|e| anyhow::anyhow!("Whisper audio encoder error: {e}"))?;
 
+        if !self.preset.multilingual() && crate::config::normalize_stt_language(lang) == Some("bn") {
+            bail!(
+                "English-only model '{}' cannot recognize Bangla speech (its vocabulary has only English tags). Use the Bangla+English Whisper small Q8 model (~261 MB total) with:
+  freedive models download multilingual
+  freedive config set speech_model multilingual",
+                self.preset.label()
+            );
+        }
         let mut tokens = vec![s.sot];
-        let multilingual = self.preset.multilingual();
-        if multilingual {
-            let mut chosen_lang = lang.trim().trim_matches('|').trim_matches('<').trim_matches('>').to_ascii_lowercase();
-            if chosen_lang.is_empty() || chosen_lang == "default" {
-                chosen_lang = "en".into();
-            }
-            if chosen_lang != "auto" {
-                if let Some(lid) = s.tokenizer.token_to_id(&format!("<|{chosen_lang}|>")) {
+        if self.preset.multilingual() {
+            match crate::config::normalize_stt_language(lang).unwrap_or("auto") {
+                "bn" => {
+                    let lid = s.tokenizer.token_to_id("<|bn|>").ok_or_else(|| anyhow::anyhow!("Whisper tokenizer missing <|bn|>"))?;
                     tokens.push(lid);
-                } else {
-                    bail!("Whisper doesn't know language code '{chosen_lang}' (use en, bn, hi, ja, etc., or 'auto').");
                 }
-            } else {
-                // Auto-detect language by scoring language tokens on initial prompt.
-                let lid = detect_language_token(s, &audio_features)?;
-                tokens.push(lid);
+                "en" => {
+                    let lid = s.tokenizer.token_to_id("<|en|>").ok_or_else(|| anyhow::anyhow!("Whisper tokenizer missing <|en|>"))?;
+                    tokens.push(lid);
+                }
+                _ => {
+                    // "auto": score ONLY Bangla (`<|bn|>`) and English (`<|en|>`) — faster and far less
+                    // prone to misdetecting Bangla as another language than scanning ~99 tokens.
+                    let lid = detect_language_token(s, &audio_features)?;
+                    tokens.push(lid);
+                }
             }
         }
         tokens.push(s.transcribe_tok);
@@ -189,13 +280,11 @@ impl WhisperStt {
             let tt = Tensor::new(tokens.as_slice(), &s.device)?.unsqueeze(0)?;
             let ys = s
                 .model
-                .decoder
-                .forward(&tt, &audio_features, step == 0)
+                .decoder_forward(&tt, &audio_features, step == 0)
                 .map_err(|e| anyhow::anyhow!("Whisper decoder error: {e}"))?;
             let (_, seq_len, _) = ys.dims3()?;
             let logits = s
                 .model
-                .decoder
                 .final_linear(&ys.i((..1, seq_len - 1..))?)?
                 .i(0)?
                 .i(0)?
@@ -221,7 +310,7 @@ impl WhisperStt {
                 break;
             }
             if next_token > s.notimestamps {
-                continue; // skip timestamp tokens in visible transcript
+                continue; // skip timestamp/special tokens in visible transcript
             }
             generated.push(next_token);
         }
@@ -232,8 +321,6 @@ impl WhisperStt {
             .map_err(|e| anyhow::anyhow!("Whisper decode text: {e}"))?;
         Ok(super::clean_transcript(&text))
     }
-
-
 }
 
 #[cfg(feature = "local-brain")]
@@ -241,32 +328,23 @@ fn detect_language_token(
     s: &mut WhisperSession,
     audio_features: &candle_core::Tensor,
 ) -> anyhow::Result<u32> {
-    const LANG_CODES: &[&str] = &[
-        "en", "zh", "de", "es", "ru", "ko", "fr", "ja", "pt", "tr", "pl", "ca", "nl", "ar", "sv",
-        "it", "id", "hi", "fi", "vi", "he", "uk", "el", "ms", "cs", "ro", "da", "hu", "ta", "no",
-        "th", "ur", "hr", "bg", "lt", "la", "mi", "ml", "cy", "sk", "te", "fa", "lv", "bn", "sr",
-        "az", "sl", "kn", "et", "mk", "br", "eu", "is", "hy", "ne", "mn", "bs", "kk", "sq", "sw",
-        "gl", "mr", "pa", "si", "km", "sn", "yo", "so", "af", "oc", "ka", "be", "tg", "sd", "gu",
-        "am", "yi", "lo", "uz", "fo", "ht", "ps", "tk", "nn", "mt", "sa", "lb", "my", "bo", "tl",
-        "mg", "as", "tt", "haw", "ln", "ha", "ba", "jw", "su",
-    ];
+    // Restricted to the 2 supported spoken languages: English and Bangla.
+    const LANG_CODES: &[&str] = &["en", "bn"];
     use candle_core::{IndexOp, Tensor};
     let tt = Tensor::new(&[s.sot], &s.device)?.unsqueeze(0)?;
     let ys = s
         .model
-        .decoder
-        .forward(&tt, audio_features, true)
+        .decoder_forward(&tt, audio_features, true)
         .map_err(|e| anyhow::anyhow!("Whisper language detection decoder: {e}"))?;
     let (_, seq_len, _) = ys.dims3()?;
     let logits = s
         .model
-        .decoder
         .final_linear(&ys.i((..1, seq_len - 1..))?)?
         .i(0)?
         .i(0)?;
     let vals: Vec<f32> = logits.to_vec1()?;
-    let mut best_id = s.tokenizer.token_to_id("<|en|>").unwrap_or(50259);
-    let mut best_val = f32::MIN;
+    let mut best_id = s.tokenizer.token_to_id("<|en|>").unwrap_or(s.sot);
+    let mut best_val = f32::NEG_INFINITY;
     for code in LANG_CODES {
         if let Some(id) = s.tokenizer.token_to_id(&format!("<|{code}|>")) {
             if let Some(&v) = vals.get(id as usize) {
@@ -310,7 +388,6 @@ impl SpeechToText for WhisperStt {
             if end - start < chunk_len / 4 {
                 break;
             }
-            // Slide forward 2s overlap to not cut a word at the boundary? Simpler non-overlapping windows.
             start = end;
         }
         Ok(crate::speech::clean_transcript(&full))
@@ -318,10 +395,8 @@ impl SpeechToText for WhisperStt {
 }
 
 #[cfg(feature = "local-brain")]
-fn bundle_ready_from_dir(_dir: &Path, _preset: SttPreset) -> bool {
-    _dir.join("model.safetensors").exists()
-        && _dir.join("config.json").exists()
-        && _dir.join("tokenizer.json").exists()
+fn bundle_ready_from_dir(dir: &Path, preset: SttPreset) -> bool {
+    stt_bundle(preset).files.iter().all(|f| file_ready(dir, f))
 }
 
 // ============================================================================

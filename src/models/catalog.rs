@@ -51,9 +51,9 @@ impl ModelFileSpec {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BrainPreset {
-    /// Qwen2.5-0.5B-Instruct (Apache-2.0), Q4_K_M GGUF (~470 MB) — fastest on modest CPUs.
+    /// Qwen2.5-0.5B-Instruct (Apache-2.0), Q4_K_M GGUF (~498 MB incl. tokenizer) — default light, fast local brain.
     Fast,
-    /// Qwen2.5-1.5B-Instruct (Apache-2.0), Q4_K_M GGUF (~1 GB) — default balanced local brain.
+    /// Qwen2.5-1.5B-Instruct (Apache-2.0), Q4_K_M GGUF (~1.12 GB incl. tokenizer) — optional larger brain.
     Balanced,
 }
 
@@ -67,8 +67,8 @@ impl BrainPreset {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::Fast => "Fast brain (Qwen2.5 0.5B)",
-            Self::Balanced => "Balanced brain (Qwen2.5 1.5B)",
+            Self::Fast => "Fast brain (Qwen2.5 0.5B, default)",
+            Self::Balanced => "Larger brain (Qwen2.5 1.5B, optional)",
         }
     }
 
@@ -85,20 +85,27 @@ impl FromStr for BrainPreset {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "fast" | "0.5b" | "0.5" => Ok(Self::Fast),
-            "balanced" | "default" | "1.5b" | "1.5" => Ok(Self::Balanced),
+            "fast" | "default" | "0.5b" | "0.5" => Ok(Self::Fast),
+            "balanced" | "large" | "1.5b" | "1.5" => Ok(Self::Balanced),
             other => Err(format!("unknown brain preset '{other}' (use fast or balanced)")),
         }
     }
 }
 
+/// Speech recognition presets (languages supported by this build: Bangla and English only).
+///
+/// - `SmallMulti` (default): ONE compact Whisper small Q8_0 model (~261 MB download, Bangla WER class ~18%)
+///   that handles BOTH Bangla and English (`bn`, `en`, or `auto` between just those two).
+/// - `TinyEn`: tiny English-only Q8_0 model (~44 MB total bundle) for users who never speak Bangla.
+/// - `BaseEn`: legacy FP32 `base.en` (~293 MB) kept only so v0.1.0 installs keep working with files they
+///   already downloaded. Never selected by default.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SttPreset {
-    /// Whisper tiny.en — ~151 MB, quickest speech recognition on slow CPUs.
+    /// Whisper tiny.en Q8_0 GGUF — ~44 MB total, tiny & fast English-only recognition.
     TinyEn,
-    /// Whisper base.en — ~290 MB, default English recognition accuracy/speed balance.
+    /// Legacy Whisper base.en FP32 safetensors — ~293 MB, English-only (backwards compatibility).
     BaseEn,
-    /// Whisper small (multilingual, 99 languages including Bangla and Hindi) — ~967 MB.
+    /// Whisper small multilingual Q8_0 GGUF — ~261 MB total; one shared model for Bangla (`bn`) and English (`en`).
     SmallMulti,
 }
 
@@ -113,9 +120,9 @@ impl SttPreset {
 
     pub fn label(&self) -> &'static str {
         match self {
-            Self::TinyEn => "Whisper tiny.en (fastest)",
-            Self::BaseEn => "Whisper base.en (default)",
-            Self::SmallMulti => "Whisper small multilingual",
+            Self::TinyEn => "Whisper tiny.en Q8 (English-only, tiny 44 MB)",
+            Self::BaseEn => "Whisper base.en (legacy English FP32)",
+            Self::SmallMulti => "Whisper small Q8 (Bangla + English, compact 261 MB)",
         }
     }
 
@@ -123,12 +130,17 @@ impl SttPreset {
         matches!(self, Self::SmallMulti)
     }
 
-    pub fn repo(&self) -> &'static str {
+    /// Local weights filename inside the bundle directory.
+    pub fn weights_file(&self) -> &'static str {
         match self {
-            Self::TinyEn => "openai/whisper-tiny.en",
-            Self::BaseEn => "openai/whisper-base.en",
-            Self::SmallMulti => "openai/whisper-small",
+            Self::TinyEn | Self::SmallMulti => "model.gguf",
+            Self::BaseEn => "model.safetensors",
         }
+    }
+
+    /// Whether weights are Q8_0 GGUF (loaded with Candle's `quantized_model::Whisper`).
+    pub fn is_quantized(&self) -> bool {
+        self.weights_file().ends_with(".gguf")
     }
 }
 
@@ -137,11 +149,12 @@ impl FromStr for SttPreset {
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim().to_ascii_lowercase().as_str() {
-            "tiny" | "tiny.en" | "tiny-en" => Ok(Self::TinyEn),
-            "base" | "base.en" | "base-en" | "default" => Ok(Self::BaseEn),
-            "small" | "multi" | "multilingual" | "small-multi" | "bangla" | "bangladeshi" | "bn" => Ok(Self::SmallMulti),
+            "tiny" | "tiny.en" | "tiny-en" | "stt-tiny-en" => Ok(Self::TinyEn),
+            "base" | "base.en" | "base-en" | "stt-base-en" => Ok(Self::BaseEn),
+            "small" | "multi" | "multilingual" | "small-multi" | "stt-small-multi" | "default"
+            | "bangla" | "bangladeshi" | "bn" | "bengali" | "bangla+english" | "bangla-en" => Ok(Self::SmallMulti),
             other => Err(format!(
-                "unknown speech model '{other}' (use tiny-en, base-en, multilingual or bangla)"
+                "unknown speech model '{other}' (use multilingual for Bangla + English, tiny-en for tiny English-only, or legacy base-en)"
             )),
         }
     }
@@ -205,16 +218,38 @@ pub fn brain_bundle(preset: BrainPreset) -> ModelBundle {
 }
 
 pub fn stt_bundle(preset: SttPreset) -> ModelBundle {
-    let repo = preset.repo();
+    let files = match preset {
+        SttPreset::SmallMulti => vec![
+            ModelFileSpec::pinned("openai/whisper-small", "config.json", "config.json", FileKind::Json),
+            ModelFileSpec::pinned("openai/whisper-small", "tokenizer.json", "tokenizer.json", FileKind::Json),
+            ModelFileSpec::pinned(
+                "oxide-lab/whisper-small-GGUF",
+                "whisper-small-q8_0.gguf",
+                "model.gguf",
+                FileKind::Gguf,
+            ),
+        ],
+        SttPreset::TinyEn => vec![
+            ModelFileSpec::pinned("openai/whisper-tiny.en", "config.json", "config.json", FileKind::Json),
+            ModelFileSpec::pinned("openai/whisper-tiny.en", "tokenizer.json", "tokenizer.json", FileKind::Json),
+            ModelFileSpec::pinned(
+                "lmz/candle-whisper",
+                "model-tiny-en-q80.gguf",
+                "model.gguf",
+                FileKind::Gguf,
+            ),
+        ],
+        SttPreset::BaseEn => vec![
+            ModelFileSpec::pinned("openai/whisper-base.en", "config.json", "config.json", FileKind::Json),
+            ModelFileSpec::pinned("openai/whisper-base.en", "tokenizer.json", "tokenizer.json", FileKind::Json),
+            ModelFileSpec::pinned("openai/whisper-base.en", "model.safetensors", "model.safetensors", FileKind::SafeTensors),
+        ],
+    };
     ModelBundle {
         id: preset.dir_name().to_string(),
         label: preset.label().to_string(),
         dir_name: preset.dir_name(),
-        files: vec![
-            ModelFileSpec::pinned(repo, "config.json", "config.json", FileKind::Json),
-            ModelFileSpec::pinned(repo, "tokenizer.json", "tokenizer.json", FileKind::Json),
-            ModelFileSpec::pinned(repo, "model.safetensors", "model.safetensors", FileKind::SafeTensors),
-        ],
+        files,
     }
 }
 
@@ -243,7 +278,7 @@ pub fn voice_bundle() -> ModelBundle {
     ));
     ModelBundle {
         id: "tts-kokoro".to_string(),
-        label: "Voice (Kokoro 82M + 10 voices)".to_string(),
+        label: "Voice (Kokoro 82M — English voices)".to_string(),
         dir_name: "tts-kokoro",
         files,
     }
@@ -358,6 +393,25 @@ mod tests {
     fn voice_lookup_never_accepts_path_characters() {
         assert_eq!(find_voice("../../evil.pt").id, "af_heart");
         assert_eq!(find_voice("bf_emma").language, "en-gb");
+    }
+
+    #[test]
+    fn default_and_english_packs_have_exact_non_overlapping_sizes() {
+        let bi_stt = stt_bundle(SttPreset::SmallMulti);
+        assert_eq!(bi_stt.total_bytes(), 261_264_033);
+        assert_eq!(bi_stt.files.len(), 3);
+        assert!(bi_stt.files.iter().any(|f| f.local_rel == "model.gguf" && f.kind == FileKind::Gguf));
+        assert!(SttPreset::SmallMulti.multilingual());
+        assert_eq!(SttPreset::SmallMulti.weights_file(), "model.gguf");
+
+        let en_stt = stt_bundle(SttPreset::TinyEn);
+        assert_eq!(en_stt.total_bytes(), 44_248_832);
+        assert_eq!(en_stt.files.len(), 3);
+        assert!(!SttPreset::TinyEn.multilingual());
+        assert_eq!(SttPreset::TinyEn.weights_file(), "model.gguf");
+
+        let b_def: u64 = crate::models::default_setup_bundles().iter().map(|b| b.total_bytes()).sum();
+        assert_eq!(b_def, 1_092_144_478); // brain-fast 498,431,677 + small Q8 261,264,033 + voice 332,448,768
     }
 
     #[test]

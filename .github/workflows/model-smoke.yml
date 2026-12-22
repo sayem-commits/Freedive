@@ -14,9 +14,16 @@ on:
           - balanced
         default: fast
       include_vision:
-        description: "Also download and test Moondream local vision"
+        description: "Optionally also download and test Moondream local vision (~1.52 GB, opt-in)"
         type: boolean
-        default: true
+        default: false
+      stt_mode:
+        description: "STT path to smoke-test (both runs real Whisper on CPU; bilingual also tests Bangla)"
+        type: choice
+        options:
+          - bilingual
+          - tiny-en-only
+        default: bilingual
 
 permissions:
   contents: read
@@ -36,7 +43,11 @@ env:
 
 jobs:
   model-smoke:
-    name: Download HF models & verify real offline inference (Windows)
+    name: Model smoke (${{ matrix.stt_mode }}, Windows)
+    strategy:
+      fail-fast: false
+      matrix:
+        stt_mode: [bilingual, tiny-en-only]
     runs-on: windows-latest
     timeout-minutes: 120
 
@@ -44,7 +55,7 @@ jobs:
       - name: Isolate FREEDIVE_HOME for smoke downloads
         shell: pwsh
         run: |
-          $homeDir = Join-Path $env:RUNNER_TEMP "freedive-smoke-home"
+          $homeDir = Join-Path $env:RUNNER_TEMP "freedive-smoke-home-${{ matrix.stt_mode }}"
           New-Item -ItemType Directory -Force -Path $homeDir | Out-Null
           "FREEDIVE_HOME=$homeDir" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
 
@@ -94,21 +105,37 @@ jobs:
         shell: pwsh
         run: cargo build --release --locked
 
-      - name: Run real neural inference smoke test (Hugging Face download -> offline inference)
+      - name: Run real neural inference smoke test (HF download once -> offline re-run)
         shell: pwsh
+        env:
+          INPUT_INCLUDE_VISION: ${{ github.event.inputs.include_vision }}
         run: |
           $ErrorActionPreference = "Stop"
           $work = Join-Path $env:RUNNER_TEMP "freedive-model-smoke"
           New-Item -ItemType Directory -Force -Path $work | Out-Null
           $brain = "${{ github.event.inputs.brain || 'fast' }}"
-          $args = @("model-smoke", "--brain", $brain, "--work-dir", $work)
-          # Push runs always exercise optional Moondream vision too; manual dispatch honors include_vision.
-          if ('${{ github.event_name }}' -ne 'workflow_dispatch' -or '${{ github.event.inputs.include_vision }}' -ne 'false') {
+          $sttMode = "${{ matrix.stt_mode }}"
+          # 1) First process run: download ONLY this mode's non-overlapping packs and run real inference.
+          $args = @("model-smoke", "--brain", $brain, "--stt-mode", $sttMode, "--work-dir", $work)
+          # Moondream (~1.52 GB) is strictly opt-in: only when explicitly enabled on workflow_dispatch.
+          if ($env:INPUT_INCLUDE_VISION -eq 'true') {
             $args += "--include-vision"
           }
-          Write-Host "Running: .\target\release\freedive.exe $($args -join ' ')"
+          Write-Host "First run (downloads missing packs once): .\target\release\freedive.exe $($args -join ' ')"
           & .\target\release\freedive.exe @args
-          if ($LASTEXITCODE -ne 0) { throw "Model smoke test failed with exit code $LASTEXITCODE" }
+          if ($LASTEXITCODE -ne 0) { throw "First model smoke run failed with exit code $LASTEXITCODE" }
+
+          # 2) Second fresh process with --offline-only: proves 0 network downloads are needed after one-time setup.
+          $workOffline = Join-Path $env:RUNNER_TEMP "freedive-model-smoke-offline-rerun"
+          New-Item -ItemType Directory -Force -Path $workOffline | Out-Null
+          $offlineArgs = @("model-smoke", "--brain", $brain, "--stt-mode", $sttMode, "--offline-only", "--work-dir", $workOffline)
+          if ($env:INPUT_INCLUDE_VISION -eq 'true') {
+            $offlineArgs += "--include-vision"
+          }
+          Write-Host "Second run (--offline-only, zero downloads allowed): .\target\release\freedive.exe $($offlineArgs -join ' ')"
+          & .\target\release\freedive.exe @offlineArgs
+          if ($LASTEXITCODE -ne 0) { throw "Offline-only re-run failed with exit code $LASTEXITCODE" }
+          Copy-Item (Join-Path $workOffline "SMOKE_SUMMARY.md") (Join-Path $work "SMOKE_SUMMARY_OFFLINE_RERUN.md") -Force
 
       - name: Write GitHub Step Summary
         if: always()
@@ -117,7 +144,13 @@ jobs:
           $work = Join-Path $env:RUNNER_TEMP "freedive-model-smoke"
           $md = Join-Path $work "SMOKE_SUMMARY.md"
           if (Test-Path $md) {
+            Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY "### Mode: ${{ matrix.stt_mode }} (first run — downloads missing packs once)"
             Get-Content -Raw -Encoding UTF8 $md | Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY
+            $mdOff = Join-Path $work "SMOKE_SUMMARY_OFFLINE_RERUN.md"
+            if (Test-Path $mdOff) {
+              Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY "`n### Mode: ${{ matrix.stt_mode }} (second process run with --offline-only — ZERO network downloads!)"
+              Get-Content -Raw -Encoding UTF8 $mdOff | Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY
+            }
           } else {
             Add-Content -Encoding UTF8 $env:GITHUB_STEP_SUMMARY "## Model smoke test did not produce SMOKE_SUMMARY.md (step failed early)."
           }
@@ -126,7 +159,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: freedive-model-smoke-artifacts
+          name: freedive-model-smoke-${{ matrix.stt_mode }}-artifacts
           path: ${{ runner.temp }}\freedive-model-smoke\*
           if-no-files-found: warn
           retention-days: 30

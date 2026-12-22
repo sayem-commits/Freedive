@@ -434,50 +434,41 @@ pub fn inspect_magic(path: &Path, kind: FileKind) -> Result<()> {
 }
 
 /// Copy user-supplied local files into the expected bundle layout (offline/air-gapped installs).
-pub fn import_local_files(bundle: &ModelBundle, models_root: &Path, source_dir: &Path) -> Result<usize> {
-    if !source_dir.is_dir() {
-        bail!("Import source folder does not exist: {}", source_dir.display());
-    }
-    // Accept: flat folder of files, HF folder layout (voices/x.pt, etc.), Freedive layout, or a
-    // folder containing the bundle subfolder itself (e.g. Downloads/models/tts-kokoro).
+/// Locate one spec file inside an import folder (flat, nested `<dir_name>`/`<id>` subfolder, original HF
+/// remote filenames like `whisper-small-q8_0.gguf` as well as local `model.gguf`) — ONLY returning files
+/// whose byte size equals `spec.expected_size` (so a tiny.en `model.gguf` is never mistaken for small's).
+pub fn find_source_file(bundle: &ModelBundle, spec: &ModelFileSpec, source_dir: &Path) -> Option<PathBuf> {
     let sub_cands = [
         source_dir.join(&bundle.dir_name),
         source_dir.join(&bundle.id),
         source_dir.to_path_buf(),
     ];
+    let base = spec.remote.rsplit('/').next().unwrap_or(&spec.remote);
+    let lrel_base = spec.local_rel.rsplit('/').next().unwrap_or(&spec.local_rel);
+    for root in &sub_cands {
+        let tries = [
+            root.join(&spec.remote),
+            root.join(&spec.local_rel),
+            root.join(base),
+            root.join(lrel_base),
+        ];
+        for c in tries {
+            if c.is_file() && fs::metadata(&c).map(|m| m.len() == spec.expected_size).unwrap_or(false) {
+                return Some(c);
+            }
+        }
+    }
+    None
+}
+
+pub fn import_local_files(bundle: &ModelBundle, models_root: &Path, source_dir: &Path) -> Result<usize> {
+    if !source_dir.is_dir() {
+        bail!("Import source folder does not exist: {}", source_dir.display());
+    }
     let mut plan: Vec<(PathBuf, PathBuf, crate::models::catalog::FileKind, u64)> = Vec::new();
     let mut missing = Vec::new();
     for spec in &bundle.files {
-        let base = spec.remote.rsplit('/').next().unwrap_or(&spec.remote);
-        let lrel_base = spec.local_rel.rsplit('/').next().unwrap_or(&spec.local_rel);
-        let mut found: Option<PathBuf> = None;
-        for root in &sub_cands {
-            let tries = [
-                root.join(&spec.remote),
-                root.join(&spec.local_rel),
-                root.join(base),
-                root.join(lrel_base),
-            ];
-            for c in tries {
-                if c.is_file() {
-                    // Prefer an exact byte-size match when multiple candidates exist.
-                    if found.is_none() {
-                        found = Some(c.clone());
-                    }
-                    let len = fs::metadata(&c).map(|m| m.len()).unwrap_or(0);
-                    if len == spec.expected_size {
-                        found = Some(c);
-                        break;
-                    }
-                }
-            }
-            if let Some(ref f) = found {
-                if fs::metadata(f).map(|m| m.len()).unwrap_or(0) == spec.expected_size {
-                    break;
-                }
-            }
-        }
-        match found {
+        match find_source_file(bundle, spec, source_dir) {
             Some(src) => {
                 inspect_magic(&src, spec.kind)?;
                 let dst = spec.path_in(&bundle.dir(models_root));
@@ -743,4 +734,71 @@ mod tests {
         assert!(!tmp_models3.path().join("demo/voices/alpha.pt").exists());
     }
 
+
+    #[test]
+    fn offline_import_maps_hf_gguf_filenames_to_local_model_gguf() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tmp.path().join("hf-files");
+        std::fs::create_dir_all(&src).unwrap();
+        let models_root = tmp.path().join("models");
+
+        // Simulate a user downloading the real GGUF & JSON files from Hugging Face with their original names:
+        // `whisper-small-q8_0.gguf` (Candle gguf format = starts with "GGUF") + config.json + tokenizer.json.
+        let gguf_data = {
+            let mut v = b"GGUF".to_vec();
+            v.extend_from_slice(&[3, 0, 0, 0]); // GGUF version 3 header bytes for magic check
+            v
+        };
+        let cfg_json = br#"{"num_mel_bins":80,"vocab_size":51865}"#;
+        let tok_json = br#"{"version":"1.0"}"#;
+        std::fs::write(src.join("whisper-small-q8_0.gguf"), &gguf_data).unwrap();
+        std::fs::write(src.join("config.json"), cfg_json).unwrap();
+        std::fs::write(src.join("tokenizer.json"), tok_json).unwrap();
+
+        let b = ModelBundle {
+            id: "stt-small-multi".into(),
+            label: "test bilingual small".into(),
+            dir_name: "stt-small-multi",
+            files: vec![
+                ModelFileSpec {
+                    repo: "oxide-lab/whisper-small-GGUF".into(),
+                    revision: "0".repeat(40),
+                    remote: "whisper-small-q8_0.gguf".into(),
+                    local_rel: "model.gguf".into(),
+                    expected_size: gguf_data.len() as u64,
+                    sha256: sha256_bytes(&gguf_data),
+                    kind: FileKind::Gguf,
+                },
+                ModelFileSpec {
+                    repo: "openai/whisper-small".into(),
+                    revision: "0".repeat(40),
+                    remote: "config.json".into(),
+                    local_rel: "config.json".into(),
+                    expected_size: cfg_json.len() as u64,
+                    sha256: sha256_bytes(cfg_json),
+                    kind: FileKind::Json,
+                },
+                ModelFileSpec {
+                    repo: "openai/whisper-small".into(),
+                    revision: "0".repeat(40),
+                    remote: "tokenizer.json".into(),
+                    local_rel: "tokenizer.json".into(),
+                    expected_size: tok_json.len() as u64,
+                    sha256: sha256_bytes(tok_json),
+                    kind: FileKind::Json,
+                },
+            ],
+        };
+        // Drop a decoy wrong-size model.gguf (like a tiny.en GGUF) into the same folder:
+        // exact-size matching must STILL pick whisper-small-q8_0.gguf (258-byte exact) and never the decoy!
+        std::fs::write(src.join("model.gguf"), b"GGUF-decoy-wrong-size").unwrap();
+        assert_eq!(find_source_file(&b, &b.files[0], &src), Some(src.join("whisper-small-q8_0.gguf")));
+
+        let n = import_local_files(&b, &models_root, &src).unwrap();
+        assert_eq!(n, 3);
+        assert!(b.dir(&models_root).join("model.gguf").is_file());
+        assert!(!b.dir(&models_root).join("whisper-small-q8_0.gguf").exists());
+        // Honest rule: import never fakes `.verified` markers.
+        assert!(!verified_marker(&b.dir(&models_root).join("model.gguf")).exists());
+    }
 }

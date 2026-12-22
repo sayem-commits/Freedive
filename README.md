@@ -4,16 +4,17 @@
 
 No Python. No Ollama. No browser UI, webview or Electron. No cloud AI API keys. Your voice, screen and commands stay on your PC.
 
-[![Download Freedive v0.1.0 for Windows 10 x64](https://img.shields.io/badge/Download-Freedive--windows10--x64.zip-0f766e?style=for-the-badge)](https://github.com/sayem-commits/Freedive/releases/download/v0.1.0/Freedive-windows10-x64.zip)
+[![Download Freedive v0.1.1 for Windows 10 x64](https://img.shields.io/badge/Download-Freedive--windows10--x64.zip-0f766e?style=for-the-badge)](https://github.com/sayem-commits/Freedive/releases/download/v0.1.1/Freedive-windows10-x64.zip)
 
 ---
 
-## Download (v0.1.0)
+## Download (v0.1.1)
 
 | What | Link |
 | --- | --- |
-| **Direct download — Windows 10/11 x64 zip** | **[`Freedive-windows10-x64.zip`](https://github.com/sayem-commits/Freedive/releases/download/v0.1.0/Freedive-windows10-x64.zip)** |
-| Release page (notes + SHA-256 hash) | <https://github.com/sayem-commits/Freedive/releases/tag/v0.1.0> |
+| **Direct download — Windows 10/11 x64 zip (v0.1.1)** | **[`Freedive-windows10-x64.zip`](https://github.com/sayem-commits/Freedive/releases/download/v0.1.1/Freedive-windows10-x64.zip)** |
+| Release page (notes + SHA-256 hash) | <https://github.com/sayem-commits/Freedive/releases/tag/v0.1.1> |
+| Previous `v0.1.0` release (unchanged) | <https://github.com/sayem-commits/Freedive/releases/tag/v0.1.0> |
 
 The zip contains:
 
@@ -46,7 +47,9 @@ click Save
 scroll down
 read screen
 describe screen
-```
+নোটপ্যাড খোলো
+স্ক্রিনশট নাও
+
 
 Or run them from Command Prompt (`cmd.exe` or PowerShell) in the extracted folder:
 
@@ -65,6 +68,13 @@ Freedive ships with a built-in instant command parser plus direct Windows deskto
 - **Browser/app opening:** `ShellExecuteW` (apps, websites like `youtube` / `https://...`, folders, files) with smart known-app and Start-menu shortcut resolution.
 
 For open-ended goals that need multi-step reasoning (for example *"find the folder called invoices on my desktop and open the newest spreadsheet"*), download a local **Qwen2.5** brain and/or speak with local **Whisper** ears and **Kokoro** voice — all covered below.
+
+### Language scope at a glance (Bangla & English — not 99 languages)
+
+- **Listening (`stt_language`):** Freedive only supports **`bn` (Bangla)**, **`en` (English)**, and **`auto`** (auto-detect between Bangla and English — never the other 97 languages!). Any `hi`/`ja`/`es` etc. in an old `config.toml` is sanitized to `auto` (or `en` on an English-only model), and `config set stt_language hi` is refused with a clear message.
+- **One-time default pack for Bangla + English (`freedive models download` or `default`, ~1.09 GB):** `Qwen2.5-0.5B` fast brain (~498 MB) + **ONE** `whisper-small` **Q8_0 GGUF** ears model (~261 MB) that handles **both Bangla and English** + Kokoro voice (~332 MB). Switching between Bangla-only (`bn`), English-only (`en`) and bilingual auto (`auto`) on that model costs **0 MB extra download**!
+- **Separate lighter English-only option (`freedive models download english`, ~875 MB):** `Qwen2.5-0.5B` fast brain (~498 MB) + tiny English-only **Whisper `tiny.en` Q8 GGUF (~44 MB total)** ears + Kokoro voice (~332 MB). Only ~44 MB of ears for English-only users — **cannot** hear Bangla, and Freedive says so honestly.
+- **Spoken replies (`Kokoro` TTS):** Kokoro's bundled voices speak **English** (US/UK) — **Kokoro has no Bangla voice**. Freedive can *hear* Bangla, follow Bangla instant commands (`নোটপ্যাড খোলো`, `ক্যালকুলেটর খোলো`, `স্ক্রিনশট নাও`, `নিচে স্ক্রল করো`, `ভলিউম বাড়াও`), and *type* Bangla (`type বাংলা ভাষায় লেখা যায়`), while speaking replies in English (turn spoken replies off with `freedive config set speak_responses false`).
 
 ---
 
@@ -168,54 +178,70 @@ read screen
 
 ## Local AI Models: Download, Offline Import & Verification
 
-Freedive **only downloads models when you explicitly ask it to** (clicking **Models** or **More AI packs** in the HUD, or running `models download` / `model-smoke`). It does not silently pull gigabytes in the background during your tasks.
+Freedive **only downloads models when you explicitly ask it to** (clicking **Models** or **More AI packs** in the HUD, or running `models download` / `model-smoke`). It never silently pulls gigabytes in the background during your tasks.
 
-All model files come from **Hugging Face at pinned commit revisions** (`https://huggingface.co/<repo>/resolve/<commit>/<path>`) and are checked against **pinned byte sizes and SHA-256 hashes** compiled into `src/models/pins.rs` before a `.verified` marker is written. Interrupted downloads write to partial files and can be resumed/re-run cleanly.
+All model files come from **Hugging Face at pinned commit revisions** (`https://huggingface.co/<repo>/resolve/<commit>/<path>`) and are checked against **pinned byte sizes and SHA-256 hashes** compiled into `src/models/pins.rs` before a `.verified` marker is written. Partial downloads resume cleanly, and **re-running `models download` skips every file that is already verified** — download once, run offline forever.
 
-### Model packs
+### Model packs (exact sizes, language scope and provenance)
 
-| Pack / selector | Directory under `models/` | Contents | Size | Source on Hugging Face |
-| --- | --- | --- | --- | --- |
-| `brain-fast` | `brain-fast` | Qwen2.5-0.5B-Instruct Q4_K_M (`model.gguf`) + `tokenizer.json` | ~498 MB | `Qwen/Qwen2.5-0.5B-Instruct-GGUF`, `Qwen/Qwen2.5-0.5B-Instruct` |
-| `brain-balanced` | `brain-balanced` | Qwen2.5-1.5B-Instruct Q4_K_M (`model.gguf`) + `tokenizer.json` | ~1.12 GB | `Qwen/Qwen2.5-1.5B-Instruct-GGUF`, `Qwen/Qwen2.5-1.5B-Instruct` |
-| `tiny-en` / `stt-tiny-en` | `stt-tiny-en` | Whisper `tiny.en` `model.safetensors`, `config.json`, `tokenizer.json` (English) | ~153 MB | `openai/whisper-tiny.en` |
-| `base-en` / `stt-base-en` (default STT) | `stt-base-en` | Whisper `base.en` `model.safetensors`, `config.json`, `tokenizer.json` (English) | ~293 MB | `openai/whisper-base.en` |
-| `bangla` / `multilingual` / `stt-small-multi` | `stt-small-multi` | Whisper `small` multilingual (`model.safetensors`, `config.json`, `tokenizer.json`) — **99 languages including Bangla and Hindi** | ~969 MB | `openai/whisper-small` |
-| `voice` / `tts` / `tts-kokoro` | `tts-kokoro` | Kokoro-82M `kokoro-v1_0.pth` (327,212,226 bytes, PyTorch checkpoint that `any-tts` loads natively), `config.json`, and **10 voice packs** under `voices/<id>.pt` | ~332 MB | `hexgrad/Kokoro-82M` |
-| `vision` | `vision-moondream` | Moondream 2 Q4_0 GGUF (`model-q4_0.gguf` saved as `model.gguf`) + `tokenizer.json` | ~1.52 GB | `santiagomed/candle-moondream` |
+| Pack selector | Directory under `models/` | Contents | Total size | Languages heard | Hugging Face source(s) |
+| --- | --- | --- | --- | --- | --- |
+| `brain-fast` (**default brain**) | `brain-fast` | Qwen2.5-0.5B-Instruct Q4_K_M (`model.gguf` + `tokenizer.json`) | **~498 MB** (`498,431,677` B) | Planning brain (reads text instructions) | `Qwen/Qwen2.5-0.5B-Instruct-GGUF`, `Qwen/Qwen2.5-0.5B-Instruct` |
+| `brain-balanced` (opt-in only) | `brain-balanced` | Qwen2.5-1.5B-Instruct Q4_K_M (`model.gguf` + `tokenizer.json`) | ~1.12 GB (`1,124,352,381` B) | Larger optional brain | `Qwen/Qwen2.5-1.5B-Instruct-GGUF`, `Qwen/Qwen2.5-1.5B-Instruct` |
+| `multilingual` / `bangla` / `stt-small-multi` (**default Bangla+English ears**) | `stt-small-multi` | Whisper `small` **Q8_0 GGUF** (`model.gguf` saved from `whisper-small-q8_0.gguf` + `config.json` & `tokenizer.json` from `openai/whisper-small`) | **~261 MB** (`261,264,033` B) | **Bangla (`bn`) AND English (`en`)** (`bn`, `en`, or `auto` between them) | `oxide-lab/whisper-small-GGUF` (GGUF weights) + `openai/whisper-small` (config & tokenizer) |
+| `tiny-en` / `stt-tiny-en` (**English-only light option**) | `stt-tiny-en` | Whisper `tiny.en` **Q8_0 GGUF** (`model.gguf` saved from `model-tiny-en-q80.gguf` + `config.json` & `tokenizer.json` from `openai/whisper-tiny.en`) | **~44 MB** (`44,248,832` B — only ~42 MB GGUF!) | **English only** (cannot hear Bangla) | `lmz/candle-whisper` (Candle `model.` Q8_0 GGUF) + `openai/whisper-tiny.en` (config & tokenizer) |
+| `base-en` / `stt-base-en` (**legacy only, never default**) | `stt-base-en` | Whisper `base.en` FP32 `model.safetensors` + `config.json` + `tokenizer.json` | ~293 MB | English only | `openai/whisper-base.en` |
+| `voice` / `tts` / `tts-kokoro` | `tts-kokoro` | Kokoro-82M `kokoro-v1_0.pth` (327 MB PyTorch checkpoint) + `config.json` + **10 English voice packs** (`voices/<id>.pt`) | ~332 MB (`332,448,768` B) | **English spoken voices only** (`en` US / `en-gb` UK) | `hexgrad/Kokoro-82M` |
+| `vision` (**opt-in only**) | `vision-moondream` | Moondream 2 Q4_0 GGUF (`model.gguf` + `tokenizer.json`) | ~1.52 GB (`1,515,855,084` B) | Image descriptions (`describe screen`) | `santiagomed/candle-moondream` |
 
-**Combined selectors** for `freedive models download <selector>` (and HUD download choices):
+> **Why `whisper-small` Q8_0 instead of `tiny` or `base` for Bangla?** Multilingual `tiny` has Bangla error rates around ~74% WER, `base` around ~46%, while `small` is around **~18%** (OpenAI benchmark figures cited by Bangla speech benchmarks) — so we keep `small` for Bangla accuracy, shrink its download **3.7×** from **969.5 MB FP32 down to 261.3 MB Q8_0 GGUF**, and keep `tiny.en` (~44 MB) only for the optional **English-only** pack!
 
-- `fast` (~984 MB total, lighter CPU footprint): `brain-fast` (Qwen 0.5B) + `stt-tiny-en` (Whisper tiny.en) + `tts-kokoro` (voice + 10 voices). Also activates `brain=fast` and `speech_model=tiny-en` automatically.
-- `balanced` (default for plain `models download`): the packs matching your configured `brain` (`balanced` = Qwen 1.5B by default) and `speech_model` (`base-en` by default) plus Kokoro voice — ~1.7 GB with defaults.
-- `bangla`: downloads `stt-small-multi` (~969 MB) **and** sets `speech_model = multilingual` and `stt_language = bn`.
-- `multilingual` (or `stt-small-multi`): downloads just `stt-small-multi` and sets `speech_model = multilingual` (keeps your current `stt_language` — use `bangla` if you specifically want `stt_language = bn`).
-- `vision`: downloads `vision-moondream` and enables vision.
-- `all` / `everything`: downloads all seven bundles at once (~4.9 GB total), keeps your current `brain` and `speech_model` choices, and enables `vision_enabled = true` (since Moondream is in the set).
+### Combined selectors (non-overlapping by construction)
 
-**Auto-activation rule:** after `models download <selector>` (and `models import ... --pack <selector>`), Freedive switches the matching active setting (`brain` for `fast`/`brain-fast`/`brain-balanced`, `speech_model` for STT packs and `fast`, `stt_language = bn` for `bangla`, and `vision_enabled = true` whenever the vision bundle is installed) and saves `config.toml` only if a setting actually changed. `balanced` leaves brain/STT presets as configured.
+`freedive models download <selector>` (and offline `models import` with `--pack <selector>`) accepts:
+
+- **`default`** (also plain `freedive models download` with no selector, plus aliases `bangla+english` / `bilingual` / `recommended`): **Bangla + English one-time pack, ~1.09 GB (`1,092,144,478` bytes)** = `tts-kokoro` + `stt-small-multi` (`~261 MB` Whisper small Q8) + `brain-fast` (`~498 MB` Qwen 0.5B). Activates `brain=fast`, `speech_model=multilingual`, `stt_language=auto`.
+- **`english`** (aliases `english-only`, `en`, `fast`, `lite`): **English-only one-time pack, ~875 MB (`875,129,277` bytes)** = `tts-kokoro` + `stt-tiny-en` (`~44 MB` tiny English Q8) + `brain-fast`. Activates `brain=fast`, `speech_model=tiny-en`, `stt_language=en`.
+- **`multilingual`** (aliases `multi`, `small-multi`): **just the ~261 MB Bangla+English Whisper ears** (`stt-small-multi`) and sets `speech_model=multilingual`, `stt_language=auto` — perfect to upgrade after trying `english`! Your 0.5B brain and Kokoro voice are **not** re-downloaded.
+- **`bangla`** (aliases `bn`, `bengali`, `bangladeshi`): downloads just `stt-small-multi` (~261 MB) and sets `speech_model=multilingual` with `stt_language=bn` (Bangla-only). Use `config set stt_language auto` or `/auto` to hear both.
+- **`all` / `everything` / `balanced`**: **also map to the lean default ~1.09 GB Bangla+English 3-pack** — deliberately NOT ~5 GB of overlapping Whisper models, two brains and vision!
+- **`vision`**: downloads only Moondream (`~1.52 GB`, opt-in) and enables `vision_enabled = true`.
+- **`brain-fast`**, **`brain-balanced`**, **`voice`**, **`tiny-en`**, **`base-en`**, **`brain`/`llm`** (configured brain size), **`ears`/`stt`** (configured STT pack): install only that one pack.
+
+**Never deleted:** Switching presets or downloading the default packs **never deletes** models already on disk (e.g. if you downloaded `brain-balanced` 1.5B earlier it stays in `%LOCALAPPDATA%\Freedive\models\brain-balanced\`; it simply isn't used until `brain=balanced` is selected — set with `freedive config set brain balanced`).
+
+**Auto-activation & sanitization:** After `models download <selector>` (or offline `import` with `--pack`), Freedive activates the matching presets and saves `config.toml` (`Config::sanitized()` guarantees `speech_model` is one of `multilingual` / `tiny-en` / legacy `base-en` and that `stt_language` is consistent — on `tiny-en`/`base-en` it is always `en` because those models only have English weights; on `multilingual` it is `bn`, `en`, or `auto`).
+
+### In the HUD (Windows window)
+
+- Click **Models**:
+  - **Yes** → Bangla + English one-time pack (~**1.09 GB**, `brain-fast` + `stt-small-multi` + `tts-kokoro`).
+  - **No** → English-only one-time pack (~**875 MB**, `brain-fast` + `tiny-en` ~44 MB ears + `tts-kokoro`).
+  - **Cancel** → close dialog.
+- Click **More AI packs** (optional extras — not needed for normal Bangla+English use):
+  - **Yes** → optional Moondream vision (~**1.52 GB**) for `"describe screen"`.
+  - **No** → Bangla+English Whisper ears (~**261 MB**) only — one `whisper-small` Q8 model for both languages, upgrading cleanly from the tiny English-only ears without touching brain or voice.
+  - **Cancel** → close.
+- While the HUD is open, type these short slash commands into the chat input and press Enter/Send:
+  - `/bn` — Bangla-only listening on the bilingual model (**0 MB extra** if bilingual ears are installed; otherwise tells you the one ~261 MB command to get them).
+  - `/en` — English-only listening (`stt_language=en`) on **whatever Whisper model you already have installed** — **0 MB download in every case** (works on `tiny-en` AND on `multilingual`).
+  - `/auto` — auto-detect between Bangla and English on the bilingual model (`0 MB` extra when bilingual ears are installed).
 
 ### CLI model management
 
 ```bat
-freedive models list                           rem see every pack, size, exact folder & download/import hints
-freedive models download fast                  rem ~984 MB starter pack (0.5B brain + tiny.en + Kokoro)
-freedive models download balanced              rem Qwen 1.5B + configured Whisper STT + Kokoro
-freedive models download brain-balanced        rem just the 1.5B Qwen brain
-freedive models download bangla                rem Whisper small multilingual + activates Bangla recognition
-freedive models download voice                 rem Kokoro TTS + all 10 voices (~332 MB)
-freedive models download vision                rem optional Moondream local vision (~1.5 GB)
-freedive models verify voice                   rem re-check SHA-256 hashes on disk against pinned hashes
-freedive models verify all
+freedive models list                            rem see every pack, size, exact folder & install status
+freedive models download                        rem ONE-TIME default Bangla+English pack (~1.09 GB, 0.5B brain + small Q8 ears + voice)
+freedive models download english                rem ONE-TIME English-only pack (~875 MB, tiny.en Q8 ears are only ~44 MB!)
+freedive models download multilingual           rem Just the 261 MB Bangla+English ears (useful to upgrade from English-only later)
+freedive models download bangla                 rem 261 MB ears + force Bangla mode (stt_language=bn)
+freedive models download brain-fast             rem Just the 0.5B Qwen brain (~498 MB)
+freedive models download brain-balanced         rem Optional bigger 1.5B Qwen brain (~1.12 GB, opt-in only)
+freedive models download vision                 rem Optional Moondream local vision (~1.52 GB, opt-in only)
+freedive models verify voice                    rem re-check SHA-256 hashes on disk against compiled pins
+freedive models verify default
+freedive doctor                                 rem read-only status of models, config & language settings
 ```
-
-In the HUD, clicking **Models** gives you a simple choice dialog:
-
-- **Yes** → Balanced pack (Qwen 1.5B + Whisper base.en + Kokoro 10 voices)
-- **No** → Fast pack (Qwen 0.5B + Whisper tiny.en + Kokoro)
-- **Cancel** → another quick dialog for **Multilingual Whisper small** (Bangla and 98 other languages) or **Kokoro voice only**
-
-Clicking **More AI packs** shows your current model status and lets you download Moondream vision or switch to Bangla/multilingual speech on the spot.
 
 ### Offline install (`models import`) — for PCs without internet
 
@@ -223,7 +249,8 @@ Download or copy the model files on another machine and move the folder (USB sti
 
 ```bat
 freedive models import D:\models\kokoro --pack voice
-freedive models import D:\models\whisper-small --pack bangla
+freedive models import D:\models\whisper-small-hf --pack multilingual
+freedive models import D:\models	iny-en-hf --pack tiny-en
 freedive models import D:\models\qwen05b --pack brain-fast
 freedive models import D:\models\qwen15b --pack brain-balanced
 freedive models import D:\models\moondream --pack vision
@@ -235,79 +262,111 @@ You can also **omit `--pack`** to auto-detect model bundles in a folder:
 freedive models import D:\my-models-collection
 ```
 
+**Original Hugging Face filenames are understood automatically.** Because our Whisper GGUF bundles save the remote weight file as local `model.gguf`, `import_local_files` explicitly searches for **both** `spec.remote` (`whisper-small-q8_0.gguf` or `model-tiny-en-q80.gguf`) **and** `spec.local_rel` (`model.gguf`), prefers candidates with the exact expected byte size, verifies file magic (e.g. `GGUF` header, `{` safetensors header), and then copies them into `<pack-dir>/model.gguf`:
+
+So a folder containing files downloaded directly from Hugging Face works without renaming:
+
+- `whisper-small-hf\whisper-small-q8_0.gguf` (from `oxide-lab/whisper-small-GGUF`, root file — not `whisper.cpp/`) + `config.json` + `tokenizer.json` (from `openai/whisper-small`) → imported to `stt-small-multi\model.gguf` + JSON files via `freedive models import whisper-small-hf --pack multilingual`.
+- `tiny-en-hf\model-tiny-en-q80.gguf` (from `lmz/candle-whisper`) + `config.json` + `tokenizer.json` (from `openai/whisper-tiny.en`) → imported to `stt-tiny-en\model.gguf` + JSON files via `freedive models import tiny-en-hf --pack tiny-en`.
+
 Accepted folder layouts (both work):
 
-1. **Flat files for one pack** directly in `<folder>` — e.g. `config.json`, `model.safetensors` / `kokoro-v1_0.pth` / `model.gguf`, plus `voices/<id>.pt` inside a `voices/` subfolder (voice `.pt` files can be placed flat or in `voices/`).
-2. **Files nested inside a subfolder matching the pack directory name** (pass `--pack` in this case) — e.g. `<folder>/tts-kokoro/voices/af_heart.pt` and `<folder>/tts-kokoro/kokoro-v1_0.pth` when importing from `<folder>` with `--pack voice` — with `--pack` given, import looks inside `<folder>`, `<folder>/<dir_name>/`, and `<folder>/<bundle_id>/` (and searches both `local_rel` paths such as `voices/af_heart.pt` and bare filenames). **Without `--pack`, auto-detect scans `<folder>` directly** (flat files and `voices/<id>.pt` via relative paths) to find which packs are present.
+1. **Flat files for one pack** directly in `<folder>` (plus `voices/<id>.pt` flat or inside `voices/` for voice).
+2. **Files nested inside a subfolder matching the pack directory name** (pass `--pack`) — e.g. `<folder>/stt-small-multi/model.gguf` when importing from `<folder>` with `--pack multilingual` (looks inside `<folder>`, `<folder>/<dir_name>/`, and `<folder>/<bundle_id>/`). Without `--pack`, auto-detect scans `<folder>` directly.
 
 Offline import rules that protect you from broken half-installs:
 
-- Freedive **pre-validates every required file before copying anything**: each file must exist in the folder and pass its format signature check (GGUF header, safetensors header, PyTorch ZIP archive, or valid JSON). If any required file is missing or fails format validation, the import fails with a clear message and leaves **no partial files** behind. Only files matching the expected byte size count as installed (`file_ready` checks exact size plus SHA-256 marker or format magic, and `models verify` checks full SHA-256).
-- Freedive **never fakes a `.verified` SHA-256 marker**. Imported files are placed into the standard pack folder (`models/<dir_name>/...`) and you can run `freedive models verify <pack>` afterwards to confirm SHA-256 hashes (when offline, `bundle_ready` also checks sizes/file markers to load the models for inference).
+- Freedive **pre-validates every required file before copying anything** (presence + format signature check). If any file is missing or fails format validation, import fails with a clear message and leaves **no partial files** behind.
+- Freedive **never fakes a `.verified` SHA-256 marker**. Imported files are placed into `models/<dir_name>/...`. Offline loading uses exact byte-size + magic check (`file_ready`), so imported models run offline right away. Whenever you want full SHA-256 confirmation (or are online), run `freedive models verify <pack>` or `freedive models verify all` against compiled pins.
 
 ### Model licenses (models belong to their authors)
 
-Freedive's own source code in this repo is MIT licensed (`LICENSE`). Downloaded model weights carry their own open-source licenses from their upstream authors:
+Freedive's own source code in this repo is MIT licensed (`LICENSE`). Downloaded model weights and bundled test assets carry their own open-source licenses from their upstream authors:
 
 - **Qwen2.5-Instruct (0.5B & 1.5B):** Apache-2.0 (`Qwen` organization on Hugging Face).
-- **Whisper (`tiny.en`, `base.en`, `small`):** MIT (OpenAI's Whisper, hosted at `openai` on Hugging Face).
-- **Kokoro-82M:** Apache-2.0 (`hexgrad/Kokoro-82M` — official repository, using the native PyTorch `kokoro-v1_0.pth` checkpoint + 10 `voices/<id>.pt` packs that `any-tts`'s Kokoro loader is built for: it unwraps the nested `bert`/`bert_encoder`/`predictor`/`text_encoder`/`decoder` dictionaries and strips DataParallel `.module.` prefixes internally; see `src/models/pins.rs`).
-- **Moondream 2 (`Config::v2()` GGUF in `santiagomed/candle-moondream`):** conversion of Moondream 2 (`vikhyat/moondream2`, originally Apache-2.0); check the upstream model terms before commercial redistribution.
+- **Whisper (`tiny.en`, `small` — including legacy `base.en`):** MIT (`openai` on Hugging Face — OpenAI's Whisper, MIT license).
+  - The Q8_0 GGUF conversions of those weights (`oxide-lab/whisper-small-GGUF` `whisper-small-q8_0.gguf`, and `lmz/candle-whisper` `model-tiny-en-q80.gguf`, which use Candle's `model.` tensor naming and are loaded via `candle_transformers::models::whisper::quantized_model`) are MIT-derived quantizations of `openai/whisper-small` and `openai/whisper-tiny.en`. Config and tokenizer files come directly from `openai/whisper-small` and `openai/whisper-tiny.en` at pinned commits (`src/models/pins.rs`) so special tokens and mel bins always match.
+  - Only **2 language tags** (`<|bn|>` and `<|en|>`) are ever used or detected from multilingual Whisper in Freedive, and all other language-tag tokens are masked from output so speech recognition stays strictly in Bangla/English scope.
+- **Kokoro-82M:** Apache-2.0 (`hexgrad/Kokoro-82M` — official PyTorch `kokoro-v1_0.pth` checkpoint + 10 English `.pt` voices loaded natively by `any-tts`).
+- **Moondream 2 (`santiagomed/candle-moondream` Q4_0 GGUF, optional):** conversion of Moondream 2 (`vikhyat/moondream2`, Apache-2.0); check upstream terms before commercial redistribution.
+- **Bundled Bangla smoke-test recording (`assets/bangla_smoke.wav`, 92,878 bytes, Apache-2.0):** `test/test.wav` from [`shhossain/BanglaSpeech2Text`](https://github.com/shhossain/BanglaSpeech2Text/tree/f27767e6232f4cacb649df8599b844d2b03e3d77) (commit `f27767e6232f4cacb649df8599b844d2b03e3d77`, upstream license Apache-2.0; reference transcript from upstream `test/test.py` `TEST_WAV_TEXT`: `চলে যেতে বাধ্য আমি`). Embedded into the binary via `include_bytes!` only so `model-smoke` can verify real Bangla transcription offline. See `assets/NOTICE.txt`.
 
 ---
 
-## Speech Input (Whisper) — English, Bangla, Hindi & More
+## Speech Input (Whisper) — Bangla & English, with an English-only mode
 
-Freedive has three Whisper STT presets (`config set speech_model <preset>`):
+Freedive's speech recognition is built and configured specifically around **Bangla and English**:
 
-| `speech_model` value in `config set` | Stored value | Whisper weights folder | Languages | Typical CPU speed / use |
+| `speech_model` value in `config set speech_model` | Canonical stored value | Local folder (`models/...`) | File size (whole bundle) | Supported `stt_language` |
 | --- | --- | --- | --- | --- |
-| `tiny-en` (aliases `tiny`, `tiny.en`) | `tiny-en` | `stt-tiny-en` | English only | Fastest, lowest RAM |
-| `base-en` (`base`, `base.en`, `default`) | `base-en` | `stt-base-en` | English only | **Default English** quality/speed balance |
-| `multilingual` (also `multi`, `small`, `small-multi`) | `multilingual` | `stt-small-multi` | 99 languages (auto or `stt_language`) | Larger (~969 MB), multilingual accuracy |
-| `bangla` (alias for Bangla setup) | `multilingual` | `stt-small-multi` | Bangla & multilingual; also sets `stt_language = bn` | Easiest Bangla switch |
+| `multilingual` (aliases `multi`, `small`, `small-multi`, `bangla`, `bn` — `bangla` also forces `bn` mode) | `multilingual` | `stt-small-multi` | **~261 MB** (`whisper-small` **Q8_0 GGUF** `model.gguf` + config + tokenizer) | `bn`, `en`, `auto` (**all three work on the same weights**) |
+| `tiny-en` (aliases `tiny`, `tiny.en`, or convenience `english-only` / `english` / `en-only`) | `tiny-en` | `stt-tiny-en` | **~44 MB** (`tiny.en` **Q8_0 GGUF** `model.gguf` + config + tokenizer) | `en` only (English-only mode preset) |
+| `base-en` (legacy FP32 — kept only so old installs don't break; never default) | `base-en` | `stt-base-en` | ~293 MB (`model.safetensors`) | `en` only |
 
-### Switching to Bangla (বাংলা) speech recognition
+New installs default to: **`brain = "fast"` (Qwen 0.5B), `speech_model = "multilingual"` (Whisper small Q8), `stt_language = "auto"`, `vision_enabled = false`.** (If weights aren't downloaded yet, non-instant tasks tell you the single command to fetch them — nothing downloads in secret.)
 
-**One config command** (after downloading the multilingual model once):
+### Why `multilingual` (`whisper-small` Q8_0) is accurate on Bangla and stays light
 
-```bat
-freedive models download bangla
-```
+- OpenAI's `whisper-small` is a real **multilingual** model (`vocab_size = 51865`, `num_mel_bins = 80`, which includes `<|bn|>` at its language slot). Contrast that with **`tiny.en` (`vocab_size = 51864`)** which is English-only and literally has no `<|bn|>` token.
+- Our `model.gguf` for `stt-small-multi` is **Q8_0 quantized** (`258,781,600` bytes) instead of FP32 `model.safetensors` (`~969 MB`) — **261.3 MB total** including config and tokenizer, down from ~969 MB (~73% smaller download!), with Q8_0 quantization preserving near-FP32 accuracy (unlike aggressive tiny/tiny-multilingual quantization which damages Bangla).
+- Candle's `quantized_model::Whisper` runs the network on CPU via GGUF weights loaded by `candle_transformers::quantized_var_builder`.
 
-Or manually (equivalent config changes):
+### Speed on standard Windows builds (no special `+avx2` RUSTFLAGS needed)
 
-```bat
-freedive config set speech_model bangla
-freedive models download bangla
-freedive config show
-```
+Candle's quantized `QMatMul` kernels can be slow on CPUs when the binary is compiled for generic `x86-64` (without `-C target-feature=+avx2` for `vec_dot` unrolled kernels). Instead of forcing rare CPU-specific compiler flags, Freedive loads the compact Q8_0 GGUF file **once at model-load time on a dedicated temporary loader thread** with `CANDLE_DEQUANTIZE_ALL=1` (Candle's `QMatMul` reads that `thread_local` on first use in that thread and keeps Q8→F32 dequantized `Tensor` linear weights). Result:
 
-What `config set speech_model bangla` does internally (`src/config.rs`):
+- **Download size stays small:** ~261 MB on disk / downloaded from Hugging Face.
+- **Inference runs through fast BLAS `gemm` on F32 weights** (Candle's `gemm` crate does runtime CPU feature detection — AVX2/FMA or SSE2 — on standard Windows builds, without requiring `RUSTFLAGS`).
+- **RAM stays reasonable and clean for Qwen too:** Whisper small dequantized is ~960 MB in RAM while active (normal for FP32 `small`), and doing it on an isolated loader thread leaves `thread_local!` on the agent thread untouched so Qwen's own GGUF stays quantized in RAM (~0.5B = ~0.6 GB RAM)!
 
-- Sets `speech_model = "multilingual"` → loads Whisper from `stt-small-multi` (`Whisper small multilingual`).
-- Sets `stt_language = "bn"` → tells the Whisper decoder to transcribe **Bangla (`bn`)** specifically.
+### Three language modes — all on ONE downloaded model
 
-For `multilingual` (`stt-small-multi`) only (English-only `tiny-en` and `base-en` ignore `stt_language` and always transcribe in English), useful language codes for `stt_language` are: `bn` (Bangla), `en` (English), `hi` (Hindi), `ar` (Arabic), `ja` (Japanese), `zh` (Chinese), `es` (Spanish), or `auto` for automatic language detection (via `transcribe --language auto`; for voice listening you can `config set stt_language auto` too).
-
-Switch back to English-only recognition (faster & smaller) with:
+Once the ~261 MB `stt-small-multi` pack is installed (part of `models download` default), you switch modes for **0 bytes**:
 
 ```bat
-freedive models download base-en
-freedive config set speech_model base-en     rem also resets stt_language back to "en"
+rem Bangla + English auto-detect (default) — scores ONLY <|bn|> vs <|en|>:
+freedive config set stt_language auto
+
+rem Force Bangla only (pushes <|bn|> directly):
+freedive config set stt_language bn
+
+rem English-only mode on the bilingual model (pushes <|en|> directly — 0 MB extra download!):
+freedive config set stt_language en
 ```
 
-Freedive rebuilds the live STT engine automatically whenever `speech_model` or config changes (it invalidates its cached Whisper instance so the new preset is loaded on the next utterance).
+Or inside the HUD window type `/bn`, `/en` or `/auto` in the message box. `/en` also works with zero downloads when `tiny-en` is installed.
+
+How it enforces Bangla/English scope:
+1. If you choose `bn`, the decoder prompt is `<|startoftranscript|> <|bn|> <|transcribe|> <|notimestamps|>`. For `en` it is `<|en|>` in the language slot.
+2. For `auto`, `detect_language_token` runs one fast prefill on `[<|startoftranscript|>]` and compares logits **only** of `<|en|>` and `<|bn|>` — it never picks Hindi (`<|hi|>`), Arabic, Chinese, etc., even if background noise confuses the model!
+3. During greedy decoding (`temperature = 0.0`, mild repeat penalty `1.1` against loops, `max_tokens` bounded), `suppress_mask` suppresses Whisper's non-language config tokens, `NO_SPEECH_TOKENS`, `sot`/`transcribe` prompt tokens, **and every language-tag token** — so the model cannot suddenly switch scripts mid-utterance.
+
+### English-only mode (`tiny-en` ~44 MB) — honest limits
+
+For users who only speak English and want the lightest, fastest ears (~44 MB download instead of ~261 MB, tiny RAM):
+
+```bat
+rem Downloads brain-fast (0.5B) + tiny-en (~44 MB) + voice (~332 MB) = ~875 MB total and activates it:
+freedive models download english
+
+rem Or if the 44 MB ears are already on disk (e.g. imported offline):
+freedive config set speech_model tiny-en
+```
+
+When `speech_model` is `tiny-en`:
+- `stt_language` is always `"en"` (`Config::sanitized()` enforces this, and `set_key` explains why if you try `bn` while on `tiny-en`).
+- `freedive transcribe file.wav --model tiny-en --language bn` fails cleanly with a message telling you to use `--model multilingual` (and `models download multilingual` gets you the 261 MB ears).
+- Switching later from `tiny-en` to Bangla support only downloads the ~261 MB `stt-small-multi` pack (`freedive models download multilingual`) — it never re-downloads your ~498 MB brain or ~332 MB Kokoro voice! Conversely, switching from `multilingual` to `tiny-en` keeps `stt-small-multi` on disk so switching back later needs 0 MB.
 
 ### Transcribing a `.wav` file from the command line
 
 ```bat
-freedive transcribe speech.wav --model base-en --language en
-freedive transcribe bangla-speech.wav --model bangla --language bn
+freedive transcribe english-speech.wav --model tiny-en --language en
+freedive transcribe bangla-speech.wav --model multilingual --language bn
 freedive transcribe mixed-audio.wav --model multilingual --language auto
 ```
 
-`transcribe` decodes your `.wav` to mono PCM, resamples to 16 kHz on CPU, runs Whisper locally via Candle safetensors, and prints the transcript.
+`transcribe` decodes your `.wav` to mono PCM, resamples to 16 kHz on CPU, runs Whisper locally via Candle (30-second chunks for long files), and prints the transcript. Only `--language bn|en|auto` are accepted.
 
 ---
 
@@ -453,15 +512,15 @@ All commands below accept the global `--simulate` flag (`freedive --simulate <cm
 | `scroll [direction]` | Scroll wheel up/down/left/right. | `freedive scroll down -n 5` |
 | `screenshot` | Save a GDI screen capture PNG, optionally run OCR. | `freedive screenshot -o shot.png --ocr` |
 | `tts <text...>` | Synthesize Kokoro speech to a WAV file. | `freedive tts "Hello" --out hi.wav --voice af_heart --speed 1.05` (`--out`/`-o` required) |
-| `transcribe <file.wav>` | Transcribe WAV with Whisper on CPU. | `--language en\|bn\|hi\|auto`, `--model tiny-en\|base-en\|multilingual\|bangla` |
+| `transcribe <file.wav>` | Transcribe WAV with Whisper on CPU (Bangla + English models). | `--language bn\|en\|auto`, `--model multilingual\|tiny-en\|base-en` |
 | `doctor` | Read-only diagnostics: OS, features, paths, permission manifest, model presence, config summary, audio. | `freedive doctor` |
 | `models list` | List all packs, folder paths, sizes and install status. | `freedive models list` |
-| `models download [selector]` | Download SHA-256-pinned packs from Hugging Face (`balanced` default). | `fast`, `balanced`, `bangla`, `multilingual`, `voice`, `brain-fast`, `brain-balanced`, `base-en`, `tiny-en`, `vision`, `all` |
+| `models download [selector]` | Download SHA-256-pinned packs once from Hugging Face (`default` Bangla+English ~1.09 GB default). | `english` (~875 MB with ~44 MB tiny.en ears), `multilingual` (~261 MB ears), `bangla`, `voice`, `brain-fast`, `brain-balanced` (opt-in), `base-en` (legacy), `vision` (opt-in ~1.52 GB); `all`/`balanced` also give the lean 3-pack |
 | `models import <folder> [--pack <sel>]` | Offline model import (flat or nested layout; pre-validated, never forges `.verified`). | `freedive models import D:\kokoro --pack voice` (omit `--pack` for auto-detect) |
 | `models verify [selector]` | Re-check SHA-256 hashes against compiled pins (`all` default). | `freedive models verify voice` |
 | `config show\|get\|set\|path` | View/change settings in `config.toml`. | `freedive config set speech_model bangla` |
 | `remember <note...>` | Save a preference/fact permanently into `instructions.txt`. | `freedive remember "call my main browser Chrome"` |
-| `model-smoke` | Download HF packs (unless `--offline-only`) and run **real local CPU inference checks** for Kokoro TTS → Whisper STT round-trip, Qwen JSON planning, and optional Moondream vision. Writes `SMOKE_SUMMARY.md` and test WAV. | `--brain fast\|balanced` (default `fast`), `--include-vision` (adds Moondream vision test), `--offline-only` (never downloads; fails if weights missing), `--work-dir <path>` |
+| `model-smoke` | Download HF packs once (unless `--offline-only`) and run **real local CPU inference checks** for Kokoro TTS → Whisper Q8 (English + real Bangla on default bilingual model; or English on `tiny-en` with `--stt-mode tiny-en-only`) and Qwen JSON planning; Moondream only with `--include-vision`. Writes `SMOKE_SUMMARY.md` and test WAV. | `--brain fast\|balanced` (default `fast`), `--stt-mode bilingual\|tiny-en-only` (default `bilingual`), `--include-vision` (opt-in Moondream), `--offline-only` (forbids all downloads), `--work-dir <path>` |
 
 ### `--simulate` — safe testing on any OS
 
@@ -490,31 +549,36 @@ and prints `-> open notepad`, `-> type '...'` etc. so you can verify Freedive's 
 `model-smoke` is built into `freedive` and verifies that downloaded Hugging Face weights genuinely work in-process on CPU — not just that files exist on disk:
 
 ```bat
-rem Full online download + real inference check (Qwen 0.5B + Kokoro + Whisper tiny.en + Moondream):
-freedive model-smoke --brain fast --include-vision --work-dir D:\fd-smoke
+rem Default: download missing files of ONE non-overlapping Bangla+English pack
+rem (Whisper small Q8 ~261 MB + Qwen 0.5B ~498 MB + Kokoro ~332 MB ≈ 1.09 GB) and run real inference:
+freedive model-smoke --work-dir D:\fd-smoke
 
-rem Fast brain + tiny.en + Kokoro round-trip only:
-freedive model-smoke --brain balanced --work-dir D:\fd-smoke
+rem English-only tiny.en Q8 (~44 MB ears) + Qwen 0.5B + Kokoro — proves the English-only mode path:
+freedive model-smoke --stt-mode tiny-en-only --work-dir D:\fd-smoke-en
 
-rem Re-run inference on ALREADY downloaded models with NO network/downloads:
-freedive model-smoke --brain fast --offline-only --work-dir D:\fd-smoke
+rem Re-run inference on ALREADY downloaded models with ZERO network/downloads allowed:
+freedive model-smoke --offline-only --work-dir D:\fd-smoke-again
+
+rem Opt-in Moondream vision too (~1.52 GB extra — NEVER downloaded unless you pass --include-vision):
+freedive model-smoke --include-vision --work-dir D:\fd-smoke-vis
 ```
 
 What `model-smoke` checks and verifies:
 
-1. Downloads missing bundles from Hugging Face at the exact pinned commits in `src/models/pins.rs` and verifies each file's **SHA-256 hash** (`voice_bundle`, `stt_bundle(TinyEn)`, `brain_bundle(preset)`, plus `vision_bundle()` when `--include-vision` is given). With `--offline-only`, it refuses to download and fails early if anything is missing.
-2. **Kokoro TTS:** synthesizes `"Hello from Freedive. The local brain and voice models are working."` with voice `af_heart` on CPU, asserts non-silent real audio (`peak >= 0.01`, duration >= 0.5s) and writes `kokoro-smoke.wav`.
-3. **Whisper STT:** decodes the generated WAV back to mono, resamples to 16 kHz, and runs Whisper `tiny.en` to transcribe Freedive's own synthesized speech — checking real word overlap (`>= 2` matching words) with the source sentence.
-4. **Qwen2.5 local brain:** loads the GGUF weights with Candle (`quantized_qwen2`) on CPU, runs a planning prompt for `"Open Notepad and type hello world"`, parses the model's JSON via `parse_brain_decision` into real `Action` values, and requires a sensible action (`Open`/`Click`/`Done`). Uses `ArgMax` decoding (`temperature = 0.0` and last-position logits only, with Qwen `<|im_end|>` / `<|endoftext|>` stop tokens).
-5. **Moondream vision (with `--include-vision`):** generates a synthetic test image (red field with a blue square in the middle), runs `MoondreamVision` on CPU (`Config::v2()`, 378×378 letterbox, Q4_0 GGUF, `forward_with_img` → autoregressive decode) and prints the description.
-6. Writes a human-readable `SMOKE_SUMMARY.md` report (with timings, transcripts, overlap % and model output) into `--work-dir` and exits `0` only if the checks pass.
+1. **Exact, non-overlapping bundles:** Downloads missing bundles from Hugging Face at pinned commits in `src/models/pins.rs` and verifies SHA-256 hashes. Default `--stt-mode bilingual` uses **only** `stt_bundle(SmallMulti)` (`model.gguf` Q8 + `config.json` + `tokenizer.json`), `brain_bundle(BrainPreset::Fast)` (when `--brain fast`, default), and `voice_bundle()` — it **never** downloads `tiny-en` alongside `small`, never pulls `base-en` or `1.5B` by default, and **only** adds `vision_bundle()` when `--include-vision` is explicitly passed. With `--offline-only` it refuses any download and succeeds only if everything is already installed locally.
+2. **Kokoro TTS:** synthesizes `"Hello from Freedive. The local brain and voice models are working."` with English voice `af_heart` on CPU, asserts non-silent audio (`peak >= 0.01`, duration >= 0.5s), and writes `kokoro-smoke.wav`.
+3. **Whisper Q8 English on Kokoro's WAV:** decodes the WAV back to mono, resamples to 16 kHz, and transcribes it with the selected Q8 GGUF Whisper on CPU — checking with forced `stt_language=en` (requires >= 60% of reference words matched) AND with `auto` (`>= 50%` words matched and zero Bengali-script characters hallucinated on English speech).
+4. **Whisper Q8 real Bangla speech (default `bilingual` mode only):** loads the bundled real Bengali voice recording `assets/bangla_smoke.wav` (2.90s @ 16 kHz mono, Apache-2.0 `shhossain/BanglaSpeech2Text`, reference `চলে যেতে বাধ্য আমি`), and transcribes it twice: forced `bn` and `auto` — requiring Bengali Unicode characters (`U+0980..U+09FF`) in BOTH outputs and reference-word overlap on forced `bn` (`bn` must produce >= 6 Bangla characters and >= 1 matched reference word; `auto` must produce >= 6 Bangla characters proving it chose Bangla between English and Bangla!). In `--stt-mode tiny-en-only`, Bangla is intentionally **not** tested because `tiny.en` is English-only by design.
+5. **Qwen2.5 local brain:** loads the GGUF weights with Candle (`quantized_qwen2`) on CPU (`QwenBrain` in `src/brain/qwen.rs`), runs a planning prompt for `"Open Notepad and type hello world"`, parses the model's JSON into real `Action` values, and requires a sensible action (`Open`/`Click`/`Done`).
+6. **Moondream vision (only with `--include-vision`):** generates a synthetic red image with a blue square in the center and runs `MoondreamVision` on CPU, printing its description.
+7. Writes `SMOKE_SUMMARY.md` (timings, transcripts, overlap counts, Qwen JSON) into `--work-dir` and exits `0` only if all selected checks pass.
 
 ### GitHub Actions workflows in this repo
 
 | Workflow | Trigger | What it runs |
 | --- | --- | --- |
 | **Windows 10 build & release** (`.github/workflows/windows.yml`) | Push to any branch, tag push matching `v*`, pull requests, manual dispatch | Native Windows runner (`windows-latest`, MSVC x64 — **not** cross-compiled from Linux, no `zig`, never `DOCS_RS=1`), runs `cargo test --locked`, builds `cargo build --release --locked`, verifies the real IPADIC dictionary was built and embedded (`dict.da` > 5 MB — dummy dictionaries are only ~KB), runs `freedive.exe --version`, packages `freedive.exe` + `README.md` + `LICENSE` + `packaging/QUICKSTART.txt` into **`Freedive-windows10-x64.zip`**, uploads it as an Actions build artifact, and on tag pushes (`v0.1.0`, etc.) publishes it to the public GitHub **Release**. |
-| **Local model inference smoke test** (`.github/workflows/model-smoke.yml`) | Push to `arena/**` branches and manual dispatch | On native `windows-latest` MSVC, builds Freedive and runs `freedive.exe model-smoke --brain ... --include-vision` — downloading Qwen, Whisper, Kokoro and Moondream from Hugging Face right on the runner, running real CPU inference, and publishing `SMOKE_SUMMARY.md` + `kokoro-smoke.wav` to the job summary and artifacts. |
+| **Local model inference smoke test** (`.github/workflows/model-smoke.yml`) | Push to `arena/**` branches and manual dispatch (`brain`, `include_vision` default **false** opt-in, `stt_mode` default `bilingual`) | On native `windows-latest` MSVC, builds Freedive (`--release --locked`) and runs a matrix of two jobs in parallel with separate `FREEDIVE_HOME` folders: `bilingual` (`whisper-small` Q8 ~261 MB, Qwen 0.5B, Kokoro — tests English + real Bangla speech) and `tiny-en-only` (`tiny.en` Q8 ~44 MB ears, Qwen 0.5B, Kokoro — tests English-only mode). Each job then runs a **second process with `--offline-only`** to prove **re-running after the first download needs ZERO network downloads**, and uploads `SMOKE_SUMMARY.md` reports and test WAVs. Moondream (~1.52 GB) is only downloaded if manually dispatched with `include_vision = true`. |
 
 ### Real Japanese IPADIC dictionary (no `DOCS_RS` shortcuts)
 
@@ -575,8 +639,8 @@ Without `LINDERA_DICTIONARIES_PATH` set, Lindera also builds into Cargo's `OUT_D
 
 ## Troubleshooting
 
-- **Freedive says a model pack isn't installed** — run `freedive models list` to see folders, then `freedive models download fast` (or `voice`, `bangla`, `brain-fast`...), or import files offline with `freedive models import`.
+- **Freedive says a model pack isn't installed** — run `freedive models list` to see folders and sizes, then `freedive models download` (one-time Bangla+English ~1.09 GB) or `freedive models download english` (~875 MB with ~44 MB ears) or just `freedive models download multilingual` (261 MB ears only) or `voice` / `brain-fast` — or import files offline with `freedive models import`.
 - **Kokoro TTS fails or sounds wrong for Japanese (`ja`)** — only happens on binaries built with a dummy `DOCS_RS` dictionary. Official release binaries from this repository always embed the full real IPADIC (`dict.da` verified in CI).
-- **Whisper doesn't recognize Bangla** — English-only presets (`tiny-en`, `base-en`) cannot transcribe Bangla. Run `freedive models download bangla` (sets `speech_model=multilingual` and `stt_language=bn`) and press `Ctrl+Shift+Space` to speak Bangla.
+- **Whisper doesn't recognize Bangla** — English-only models (`tiny-en` ~44 MB, or legacy `base-en`) physically cannot transcribe Bangla. Run `freedive models download multilingual` (downloads only the ~261 MB `whisper-small` Q8 Bangla+English ears without touching brain/voice) and make sure `freedive config set speech_model multilingual` and `freedive config set stt_language bn` (Bangla only) or `stt_language auto` (Bangla or English) are set, then press `Ctrl+Shift+Space` and speak Bangla.
 - **Freedive pauses or stops talking when I touch the mouse** — that's intentional! Physical input takes priority over automation so you are never fighting with your own cursor.
 - **Typing fails into Task Manager or an elevated app** — that window runs as Administrator while Freedive runs as your normal user (`asInvoker`). Close and re-open that app without Administrator (do not elevate Freedive for routine use).

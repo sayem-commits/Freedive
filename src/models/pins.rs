@@ -24,6 +24,10 @@ pub static PINS: &[Pin] = &[
     Pin { repo: "openai/whisper-small", revision: "973afd24965f72e36ca33b3055d56a652f456b4d", remote: "config.json", expected_size: 1967, sha256: "e6a2b489da1b5aed65a8eb8d1e7466fa867ad5643a8bc138ba708bd56b2875c4" },
     Pin { repo: "openai/whisper-small", revision: "973afd24965f72e36ca33b3055d56a652f456b4d", remote: "model.safetensors", expected_size: 966995080, sha256: "1d7734884874f1a1513ed9aa760a4f8e97aaa02fd6d93a3a85d27b2ae9ca596b" },
     Pin { repo: "openai/whisper-small", revision: "973afd24965f72e36ca33b3055d56a652f456b4d", remote: "tokenizer.json", expected_size: 2480466, sha256: "27fc476bfe7f17299480be2273fc0608e4d5a99aba2ab5dec5374b4482d1a566" },
+    // Compact Q8_0 GGUF conversions (Candle `model.*` tensor layout) of OpenAI multilingual whisper-small
+    // and English-only whisper-tiny.en. Saved locally as `model.gguf` in their preset folders.
+    Pin { repo: "oxide-lab/whisper-small-GGUF", revision: "67b1bf8be07d7a0b836fbf1ecd354b19383ac288", remote: "whisper-small-q8_0.gguf", expected_size: 258781600, sha256: "26d317490c2eb1b06ab36c28a13a0cf6fedb04e019d43fbe80bdec37b71cebf4" },
+    Pin { repo: "lmz/candle-whisper", revision: "02d8350e5402f18725eadb6101b4963d181b0b5e", remote: "model-tiny-en-q80.gguf", expected_size: 41841216, sha256: "07997efe0b8d3577fc45d9b307ef578a01346f4088a5da4bd92377aaa3f72986" },
     Pin { repo: "hexgrad/Kokoro-82M", revision: "f3ff3571791e39611d31c381e3a41a3af07b4987", remote: "config.json", expected_size: 2351, sha256: "5abb01e2403b072bf03d04fde160443e209d7a0dad49a423be15196b9b43c17f" },
     Pin { repo: "hexgrad/Kokoro-82M", revision: "f3ff3571791e39611d31c381e3a41a3af07b4987", remote: "kokoro-v1_0.pth", expected_size: 327212226, sha256: "496dba118d1a58f5f3db2efc88dbdc216e0483fc89fe6e47ee1f2c53f18ad1e4" },
     Pin { repo: "hexgrad/Kokoro-82M", revision: "f3ff3571791e39611d31c381e3a41a3af07b4987", remote: "voices/af_heart.pt", expected_size: 523425, sha256: "0ab5709b8ffab19bfd849cd11d98f75b60af7733253ad0d67b12382a102cb4ff" },

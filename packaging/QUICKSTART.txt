@@ -1,4 +1,4 @@
-Freedive 0.1.0 - Quick Start (Windows 10 / 11 x64)
+Freedive 0.1.1 - Quick Start (Windows 10 / 11 x64)
 ====================================================
 
 1. Double-click freedive.exe to open the native Freedive window (no admin needed).
@@ -6,43 +6,68 @@ Freedive 0.1.0 - Quick Start (Windows 10 / 11 x64)
    - Type in the box: open notepad and type hello from Freedive
    - Type: press ctrl+s
    - Type: screenshot
-   - Type: open calculator
-   - Click on-screen buttons/text with: click Save, or use `read screen` to read text.
+   - Type: নোটপ্যাড খোলো   (or  স্ক্রিনশট নাও , ক্যালকুলেটর খোলো , ভলিউম বাড়াও )
+   - Click on-screen text: click Save   (or  read screen  for Windows OCR)
 
-   Run in Command Prompt instead if you prefer:
+   From Command Prompt (`cmd.exe` or PowerShell) in the extracted folder:
      freedive.exe do "open notepad and type hello from Freedive"
-     freedive.exe key ctrl+s
      freedive.exe screenshot --out shot.png
+     freedive.exe doctor
 
-2. Optional local AI packs (Qwen brain, Whisper ears, Kokoro voice, Moondream vision):
-   - In the window, click [Models] to download the Fast pack (~984 MB) or Balanced pack
-     (~1.7 GB) from Hugging Face with SHA-256 verification and real IPADIC already built in.
-   - In Command Prompt:
-       freedive.exe models list
-       freedive.exe models download fast       (Qwen 0.5B + Whisper tiny.en + Kokoro; activates them)
-       freedive.exe models download balanced   (configured brain + speech + Kokoro)
-       freedive.exe models download bangla     (Whisper small multilingual + sets speech_model=multilingual, stt_language=bn)
-       freedive.exe models download vision     (~1.5 GB optional Moondream -> "describe screen" uses local VLM)
-     Downloading specific packs also switches the matching config setting to them automatically.
+2. ONE-TIME local AI download (download once, then run 100% offline on your CPU):
+   Speech language scope is BANGLA (বাংলা) and ENGLISH only - not 99 languages.
+   In the HUD click [Models] and pick ONE of these two non-overlapping packs:
 
-3. Bangla vs English:
-   - Speech INPUT (ears): Bangla is supported on the multilingual Whisper small model (`models download bangla`
-     or HUD [More AI packs] -> [No]). Press Ctrl+Shift+Space (default voice hotkey) and speak Bangla.
-   - Speech OUTPUT (Kokoro voice): English and other Kokoro-supported languages only — NO Bangla voice output.
-     Kokoro voices are English (US/UK) by default; Kokoro language codes include
-     en, en-gb, ja, zh, ko, fr, de, it, pt, es, hi (Bangla `bn` is NOT a Kokoro TTS language).
+   - [Yes] Bangla + English pack (~1.09 GB total, RECOMMENDED default):
+       * Qwen2.5-0.5B fast brain (~498 MB)
+       * ONE Whisper small Q8_0 GGUF model (~261 MB) that understands BOTH Bangla and English
+       * Kokoro voice (~332 MB)
+     Command line equivalent:
+       freedive.exe models download            (or: freedive.exe models download default)
 
-4. Offline install on a PC without internet:
-     freedive.exe models import D:\path\to\kokoro --pack voice
-     freedive.exe models import D:\path\to\whisper-small --pack multilingual
-     freedive.exe models verify tts-kokoro
+   - [No] English ONLY pack (~875 MB total, lightest ears):
+       * Qwen2.5-0.5B fast brain (~498 MB)
+       * tiny English-only Whisper tiny.en Q8 GGUF (~44 MB ears ONLY!)
+       * Kokoro voice (~332 MB)
+     Command line equivalent:
+       freedive.exe models download english    (sets speech_model=tiny-en, stt_language=en)
 
-5. Global voice hotkey: Ctrl+Shift+Space (change it with `freedive.exe config set hotkey_combo ctrl+alt+v`).
+   Already downloaded? Re-running `models download` SKIPS files that are already verified.
+   Nothing overlaps: each pack has ONE brain, ONE Whisper model, ONE voice.
+   Optional extras are NEVER pulled by default/`all` (`all` also means the lean ~1.09 GB pack):
+     freedive.exe models download vision          (optional Moondream vision ~1.52 GB -> "describe screen")
+     freedive.exe models download brain-balanced  (optional bigger Qwen 1.5B brain ~1.12 GB; we never delete an existing 1.5B)
+
+3. Switch Bangla-only / English-only / Bangla+English auto WITHOUT re-downloading:
+   On the Bangla+English Whisper small Q8 model (261 MB), all three modes use the SAME model (0 MB extra):
+     freedive.exe config set stt_language auto   (auto-detect Bangla or English - default)
+     freedive.exe config set stt_language bn     (Bangla only)
+     freedive.exe config set stt_language en     (English-only mode on the bilingual model)
+   Or type right in the HUD box:
+     /auto     (auto Bangla + English)     /bn     (Bangla only)     /en     (English only - works on ANY Whisper!)
+   Legacy alias that still works: `freedive models download bangla` downloads just the 261 MB bilingual
+   Whisper ears and sets speech_model=multilingual, stt_language=bn.
+   Press Ctrl+Shift+Space (global hotkey, changeable via `config set hotkey_combo ...`) and speak!
+
+4. Bangla vs English voices (honest limitation):
+   - EARS (input): Whisper understands Bangla and English on `speech_model=multilingual` (~261 MB).
+     `tiny-en` (~44 MB) is English-only and CANNOT understand Bangla.
+   - MOUTH (spoken replies): Kokoro's bundled voices speak English (US/UK). Kokoro has NO Bangla voice.
+     So you can speak Bangla to Freedive, Freedive can run Bangla commands and type Bangla text,
+     and spoken replies are spoken in English (or turn spoken replies off: `config set speak_responses false`).
+
+5. Offline install on a PC without internet (`models import`):
+   Copy files via USB from another PC. Freedive matches BOTH original Hugging Face filenames and Freedive names
+   (e.g. a downloaded `whisper-small-q8_0.gguf` or `model-tiny-en-q80.gguf` is imported into `model.gguf`):
+     freedive.exe models import D:\models\kokoro --pack voice
+     freedive.exe models import D:\models\whisper-small-gguf --pack multilingual
+     freedive.exe models import D:\models\tiny-en-gguf --pack tiny-en
+     freedive.exe models import D:\models\qwen05b --pack brain-fast
+     freedive.exe models verify voice
+   Note: `import` copies files after checking format & size; `models verify <pack>` checks full SHA-256.
 
 6. Stop ONLY the current task (NEVER quits Freedive, NEVER closes your apps):
-   - Click the Stop button in the Freedive window, OR
-   - Press Esc twice quickly (less than 1 second apart — Esc itself still passes through to your apps), OR
-   - Type or say: stop
+   - Click Stop in the window, OR press Esc twice quickly (<1s apart), OR say/type `stop` or `থামো`.
    Moving your physical mouse or pressing physical keys also pauses Freedive immediately.
 
 7. Risky actions (permanent Shift+Delete, purchases, sending messages, etc.) ask for confirmation first.
