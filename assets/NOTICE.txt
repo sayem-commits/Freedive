@@ -4,11 +4,10 @@ Freedive assets NOTICE
 1. melfilters.bytes / melfilters128.bytes
    Whisper log-mel filterbank matrices compatible with OpenAI Whisper (MIT License).
 
-2. bangla_smoke.wav (92,878 bytes, 16 kHz, 16-bit PCM mono, ~2.9s)
+2. bangla_smoke.wav (217,004 bytes, 16 kHz, 16-bit PCM mono, 6.78s)
    Real Bengali speech sample used ONLY by `freedive model-smoke` to prove offline Bangla STT accuracy.
-   Source: https://github.com/shhossain/BanglaSpeech2Text/blob/main/test/test.wav
-   Upstream repository: shhossain/BanglaSpeech2Text
-   Upstream commit of `main` at retrieval: f27767e6232f4cacb649df8599b844d2b03e3d77
-   Reference transcript (from upstream `test/test.py`, variable `TEST_WAV_TEXT`): চলে যেতে বাধ্য আমি
-   License: Apache License, Version 2.0 (http://www.apache.org/licenses/LICENSE-2.0)
-   SHA-256: 23f33cc9f79472059ebd0b05016fe69f07a437407f8ac7548e18621d8c2b4b29
+   Source: FLEURS dataset (google/fleurs), configuration bn_in, split dev, file 5918969492795418550.wav.
+   Retrieved from https://huggingface.co/datasets/google/fleurs at revision 70bb2e84b976b7e960aa89f1c648e09c59f894dd and re-encoded from the original 32-bit float WAV to 16-bit PCM without trimming or other edits.
+   Reference transcript (FLEURS bn_in dev transcription): চলতি মরসুমে এই রোগের প্রথম রোগীর কথা জানতে পারা যায় জুলাইয়ের শেষ দিকে
+   License: Creative Commons Attribution 4.0 International (CC BY 4.0) - https://creativecommons.org/licenses/by/4.0/
+   SHA-256 (this re-encoded file): 5242233b5168ead124267f88dbc7083a19fe020c2d602f2c62a510c0fd9a6889

@@ -1254,7 +1254,7 @@ fn cmd_model_smoke(
                 "\n### 3. Bangla speech scope on English-only mode\n- Skipped intentionally: `tiny.en` is an English-only Whisper model and Freedive never offers Bangla on it. Use the default `bilingual` mode (`whisper-small` Q8) for Bangla.\n",
             );
         } else {
-            println!("\n[3] Testing real Bangla speech (bundled 2.9s Bengali recording) with forced 'bn' and 'auto'...");
+            println!("\n[3] Testing real Bangla speech (bundled 6.8s Bengali recording, FLEURS bn_in) with forced 'bn' and 'auto'...");
             let bn_wav_bytes: &[u8] = include_bytes!("../assets/bangla_smoke.wav");
             let (bn_samples, bn_sr) = freedive::speech::wav::decode_wav_to_mono(bn_wav_bytes)?;
             let bn_pcm = if bn_sr != 16_000 {
@@ -1262,7 +1262,7 @@ fn cmd_model_smoke(
             } else {
                 bn_samples
             };
-            let bn_ref = "চলে যেতে বাধ্য আমি";
+            let bn_ref = "চলতি মরসুমে এই রোগের প্রথম রোগীর কথা জানতে পারা যায় জুলাইয়ের শেষ দিকে";
             let bn_ref_words = norm_words(bn_ref);
 
             let t2 = std::time::Instant::now();
@@ -1287,7 +1287,7 @@ fn cmd_model_smoke(
             }
 
             report.push_str(&format!(
-                "\n### 3. Whisper small Q8 — real Bangla speech (`bn` and 2-language `auto`)\n- Input: bundled real Bengali voice clip `assets/bangla_smoke.wav` ({dur:.2}s @ {bn_sr} Hz), reference **\"{bn_ref}\"** (Apache-2.0, `shhossain/BanglaSpeech2Text`)\n- `stt_language=bn` transcript: **\"{t_bn}\"** (matched {bn_hits}/{ref_n} reference words, {dt_bn:.1}s CPU)\n- `stt_language=auto` transcript: **\"{t_bn_auto}\"** (matched {bn_auto_hits}/{ref_n} reference words, Bengali script chars: {bn_script}, {dt_bn_auto:.1}s CPU — correctly chose Bangla between en/bn)\n",
+                "\n### 3. Whisper small Q8 — real Bangla speech (`bn` and 2-language `auto`)\n- Input: bundled real Bengali voice clip `assets/bangla_smoke.wav` ({dur:.2}s @ {bn_sr} Hz), reference **\"{bn_ref}\"** (CC BY 4.0, FLEURS `google/fleurs` bn_in dev, file `5918969492795418550.wav`; see `assets/NOTICE.txt`)\n- `stt_language=bn` transcript: **\"{t_bn}\"** (matched {bn_hits}/{ref_n} reference words, {dt_bn:.1}s CPU)\n- `stt_language=auto` transcript: **\"{t_bn_auto}\"** (matched {bn_auto_hits}/{ref_n} reference words, Bengali script chars: {bn_script}, {dt_bn_auto:.1}s CPU — correctly chose Bangla between en/bn)\n",
                 dur = bn_pcm.len() as f64 / 16000.0,
                 bn_sr = bn_sr,
                 bn_ref = bn_ref,
